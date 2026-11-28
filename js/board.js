@@ -116,6 +116,7 @@ export function boardHtml(p, o, deps = {}) {
     ${(deps.fixCounts || []).length ? `<h2>設備の器具（図面で数えた数）</h2>
     <table class="items"><thead><tr><th>器具</th><th style="width:20%">数</th></tr></thead><tbody>
       ${deps.fixCounts.map(x => `<tr><td>${esc(x.name)}</td><td class="r">${x.n}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${deps.reviewNote ? `<p style="font-size:9pt;margin:6px 0 0">確認の流れ：${esc(deps.reviewNote)}。器具の印の下の小さい字に「採用済み」とある物は、確認リストで人が採用した物です。</p>` : ''}
     <h2>部屋ごとの仕上げと数量の根拠</h2>
     <table class="items"><thead><tr><th>部屋</th><th style="width:11%">床 ㎡</th><th style="width:11%">天井高 m</th><th style="width:30%">仕上げ（決めてある物）</th><th>数量の根拠</th></tr></thead><tbody>
       ${rows.map(r => `<tr><td>${esc(r.name)}${r.qty > 1 ? ` ×${r.qty}` : ''}</td><td class="r">${fmt(r.floor)}</td><td class="r">${fmt(r.h)}</td><td style="font-size:9pt">${finCell(r.fin)}</td><td style="font-size:9pt">${basisCell(r)}</td></tr>`).join('') || '<tr><td colspan="5">部屋がまだありません</td></tr>'}

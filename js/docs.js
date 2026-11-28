@@ -97,9 +97,12 @@ async function boardDeps(p) {
   try {
     const PJ = await import('./project.js');
     const S = PJ.symList(d), TF = PJ.typeFixMap(d);
-    deps.syms = S.filter(s => s && s.b).map(s => ({ b: s.b, v: s.verdict, color: SYM_VERDICTS[s.verdict].color,
-      label: s.verdict === 'hit' ? (s.category || '') : s.verdict === 'near' ? '類似' : '不明',
-      sub: !s.furn && s.t ? (FIX_NAMES[(TF[s.k] && TF[s.k].shown) || s.t] || '') : '' }));
+    const R = d.review || {};
+    deps.syms = S.filter(s => s && s.b).map(s => { const rec = s.furn ? (R.furn || {})[s.k - 10000] : (R.fx || {})[s.k];
+      return { b: s.b, v: s.verdict, color: SYM_VERDICTS[s.verdict].color,
+        label: s.verdict === 'hit' ? (s.category || '') : s.verdict === 'near' ? '類似' : '不明',
+        sub: (!s.furn && s.t ? (FIX_NAMES[(TF[s.k] && TF[s.k].shown) || s.t] || '') : '') + (rec ? (rec.d === 'adopt' ? '・採用済み' : '・却下（器具ではない）') : '') }; });
+    try { const rs = PJ.reviewSummaryOf(p); if (rs) deps.reviewNote = rs.remaining ? `未確認 ${rs.remaining} 件あります（図面の「確認」リストで判断できます）` : (rs.done ? '確認は全部終わっています' : null); } catch (e) { /* 併記できなくてもボードは出す */ }
     deps.zones = PJ.zoneEntries(d);
     const c = {};
     (d.fixtures || []).forEach((x, k) => { const t = (TF[k] && TF[k].shown) || x.t; if (t && t !== 'other') c[t] = (c[t] || 0) + 1; });

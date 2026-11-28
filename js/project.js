@@ -23,6 +23,7 @@ import { extractDxfDims, checkDimensions, dimCheckFor } from './dxf-dims.js';
 import { estimateSymScale, symScaleFor, scaleCheck, scaleTargetFor, userCoef, scaleGeomBy } from './symscale.js';
 import { correctFixtureTypes } from './typefix.js';
 import { analyzeHangWalls } from './hangwall.js';
+import { buildReviewQueue, fixtureState, typeCandidates, carryFixtureDecisions, fxFingerprint, furnFingerprint, withFxDecision, withFurnDecision, withFaceDecision, fxDecision, furnDecision, faceDecision, rejectedFxKeys, CATEGORY_TYPE } from './review.js';
 import { USES, DEF_LM, needCount, pitchFor, luxOf, wirePlan, cableQty, pip, polyD } from './lighting.js';
 /* iPhone・iPad では、選べるファイルの種類を絞ると .jww・.jwc・.dxf が灰色になって選べない（iPhone がこの拡張子を知らないため）。
    なので iPhone・iPad では絞らない。何を選んでも、読み込む時に拡張子で見分けるので困らない */
@@ -291,7 +292,7 @@ function drawingCard(p) {
     ${oldReadRow(d)}${sheetRow(d)}<div id="dwgView"></div>${sheetNotes(d)}${titleRow(p)}
     <div class="addbar" style="margin-top:10px" id="dwgBar"></div></div>
     <div id="dwgDemo"></div>
-    <div id="dwgFix">${fixSummary(d)}</div><div id="dwgSym">${symSummary(d)}</div><div id="dwgRoom">${roomSummary(d)}</div><div id="dwgZone">${zoneSummary(d)}</div><div id="dwgDim">${dimSummary(d)}</div>${elecRow(p)}
+    <div id="dwgFix">${fixSummary(d)}</div><div id="dwgSym">${symSummary(d)}</div><div id="dwgRoom">${roomSummary(d)}</div><div id="dwgZone">${zoneSummary(d)}</div><div id="dwgDim">${dimSummary(d)}</div><div id="dwgReview">${reviewBlock(p)}</div>${elecRow(p)}
     <details class="more"><summary>区画の一覧から選ぶ（図面で押しにくい小さい区画など）</summary><div class="facelist" id="dwgFaces"></div></details>
     ${r2row(d)}
     <div class="small muted" id="dwgStatus" style="margin-top:6px"></div></div>`;
@@ -561,8 +562,14 @@ const shownFixType = (TF, x, k) => (TF[k] && TF[k].shown) || x.t;
 function fixCountsOf(p) {
   const fx = (p.drawing && p.drawing.fixtures) || [];
   if (!fx.length) return null;
-  const TF = typeFixMap(p.drawing), c = {};
-  fx.forEach((x, k) => { const t = shownFixType(TF, x, k); c[t] = (c[t] || 0) + 1; });
+  const TF = typeFixMap(p.drawing), R = p.drawing.review, c = {};
+  fx.forEach((x, k) => {
+    /* 確認の流れの判断：却下は数えない、採用は決めた種類で数える。判断が無ければ従来どおり */
+    const rec = fxDecision(R, k);
+    if (rec && rec.d === 'reject') return;
+    const t = (rec && rec.d === 'adopt' && rec.t) || shownFixType(TF, x, k);
+    c[t] = (c[t] || 0) + 1;
+  });
   return c;
 }
 
@@ -595,16 +602,21 @@ function roomJudge(d) {
   const c = rjCache.get(d);
   /* ゾーンは名前の付け替え等でその場で書き換わるので、配列の同一性ではなく署名で比べる */
   const zsig = (d.zones || []).map(z => `${z.id || ''}|${z.name || ''}|${(z.faces || []).length}`).join(';');
-  if (c && c.faces === d.plan.faces && c.poly === d.polyFaces && c.reader === d.reader && c.analysis === d.analysis && c.fixtures === d.fixtures && c.doors === d.doors && c.src2 === d.src2 && c.zsig === zsig) return c.r;
+  /* 確認の流れで却下された器具は、部屋の見分けの根拠からも外す（判断が無ければ入力は従来と同一） */
+  const rej = rejectedFxKeys(d.review);
+  const rejsig = [...rej].join(',');
+  if (c && c.faces === d.plan.faces && c.poly === d.polyFaces && c.reader === d.reader && c.analysis === d.analysis && c.fixtures === d.fixtures && c.doors === d.doors && c.src2 === d.src2 && c.zsig === zsig && c.rejsig === rejsig) return c.r;
   const A = d.analysis || {};
-  const r = judgeRooms(judgeFacesOf(d), { marks: A.marks || {}, names: A.names || {}, fixtures: d.fixtures || [], doors: d.doors || [], zones: d.zones || [], texts: (d.src2 && d.src2.texts) || [] });
-  rjCache.set(d, { faces: d.plan.faces, poly: d.polyFaces, reader: d.reader, analysis: d.analysis, fixtures: d.fixtures, doors: d.doors, src2: d.src2, zsig, r });
+  const fxIn = rej.size ? (d.fixtures || []).filter((x, k) => !rej.has(k)) : (d.fixtures || []);
+  const r = judgeRooms(judgeFacesOf(d), { marks: A.marks || {}, names: A.names || {}, fixtures: fxIn, doors: d.doors || [], zones: d.zones || [], texts: (d.src2 && d.src2.texts) || [] });
+  rjCache.set(d, { faces: d.plan.faces, poly: d.polyFaces, reader: d.reader, analysis: d.analysis, fixtures: d.fixtures, doors: d.doors, src2: d.src2, zsig, rejsig, r });
   return r;
 }
-function roomJudgeEntries(d) {
+function roomJudgeEntries(d, waitFaces = null) {
   const r = roomJudge(d); if (!r) return [];
   const style = { room: { op: 0.06, so: 0.95 }, hold: { op: 0.05, so: 0.9, dash: true }, out: { op: 0.10, so: 0.7 }, unknown: { op: 0, so: 0.35 } };
-  return judgeFacesOf(d).filter(f => f && f.poly && r.map[f.i]).map(f => ({ poly: f.poly, color: ROOM_JUDGE[r.map[f.i]].color, ...(style[r.map[f.i]] || {}) }));
+  /* 確認が残っている区画は枠を太くする（waitFaces は確認キューの未判断の区画の集合） */
+  return judgeFacesOf(d).filter(f => f && f.poly && r.map[f.i]).map(f => ({ poly: f.poly, color: ROOM_JUDGE[r.map[f.i]].color, ...(style[r.map[f.i]] || {}), ...(waitFaces && waitFaces.has(f.i) ? { sw: 2.4 } : {}) }));
 }
 function roomSummary(d) {
   const r = roomJudge(d); if (!r || !r.counts.total) return '';
@@ -692,27 +704,133 @@ function scaleBlock(d) {
   } else if (sc.state === 'verified' && sc.source === 'symbols') {
     line = `<div class="small muted" style="margin-top:6px">便器の大きさから縮尺を確認済み（${sc.n}件で照合）</div>`;
   }
-  let list = '';
-  if (sc.state === 'unverified' || sc.state === 'mismatch' || sc.state === 'manual') {
-    const val = sc.state === 'manual' ? `<b>×${fmtFactor(sc.coef)}</b><span class="pill">手入力</span>`
-      : `<b style="color:var(--bad)">×${fmtFactor(sc.coef)}${sc.state === 'mismatch' ? '（寸法との比率）' : '（未検証）'}</b>`;
-    const why = sc.state === 'mismatch' ? '寸法と図形の比率が 1 から 1% を超えてずれています' : sc.state === 'manual' ? '手入力で決めた係数です。確かめる・自動に戻す時はタップ' : esc(sc.why);
-    list = `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">要確認</b><span class="small muted">タップすると、図面の場所へ飛んで直せます</span></div>
-    <button class="btn sm" data-scalecheck="1" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>縮尺・換算係数</span>${val}<span class="muted" style="flex:1">${why}</span></button></div>`;
-  }
-  /* 垂れ壁（js/hangwall.js）：結び付いた物は内訳を出し、場所が決められなかった物は
-   * 要確認リストに入れる（タップで注記の場所へ飛ぶ。直す物は無いので編集は開かない） */
+  /* 垂れ壁（js/hangwall.js）：結び付いた物の内訳。場所が決められなかった物は
+   * 確認リスト（reviewBlock）の図面の行に入る（タップで注記の場所へ飛ぶ） */
   const hz = d.hangNotes || null;
   let hangRows = '';
   if (hz && hz.linked && hz.linked.length) {
     hangRows = hz.linked.map(w => `<div class="small" style="margin-top:6px">垂れ壁（${esc(w.text)}）：長さ ${w.len}m × 下がり ${Math.round(w.drop * 1000)}mm ＝ <b>${w.area}㎡</b> を壁として数えています<span class="muted">（下の開口は全高では引いていません）</span></div>`).join('');
   }
-  if (hz && hz.unresolved && hz.unresolved.length) {
-    const btns = hz.unresolved.map((w, k) => `<button class="btn sm" data-hangcheck="${k}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>垂れ壁</span><b style="color:var(--bad)">場所が決められませんでした</b><span class="muted" style="flex:1">「${esc(w.text)}」${esc(w.reason)}</span></button>`).join('');
-    if (list) list = list.slice(0, list.length - 6) + btns + '</div>';
-    else list = `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">要確認</b><span class="small muted">タップすると、図面の場所へ飛びます</span></div>${btns}</div>`;
-  }
-  return line + hangRows + list;
+  return line + hangRows;
+}
+
+/* 確認リストの図面の行：縮尺・換算係数のボタン（sw.56 の要確認リストから移した。
+ * 値そのものはタップできない決めはそのまま：入口はこのボタンだけ） */
+function scaleRowHtml(d) {
+  const sc = scaleCheck(d);
+  if (!(sc.state === 'unverified' || sc.state === 'mismatch' || sc.state === 'manual')) return '';
+  const val = sc.state === 'manual' ? `<b>×${fmtFactor(sc.coef)}</b><span class="pill">手入力</span>`
+    : `<b style="color:var(--bad)">×${fmtFactor(sc.coef)}${sc.state === 'mismatch' ? '（寸法との比率）' : '（未検証）'}</b>`;
+  const why = sc.state === 'mismatch' ? '寸法と図形の比率が 1 から 1% を超えてずれています' : sc.state === 'manual' ? '手入力で決めた係数です。確かめる・自動に戻す時はタップ' : esc(sc.why);
+  return `<button class="btn sm" data-scalecheck="1" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>縮尺・換算係数</span>${val}<span class="muted" style="flex:1">${why}</span></button>`;
+}
+/* 確認リストの図面の行：場所が決められなかった垂れ壁の注記 */
+function hangCheckRowsHtml(d) {
+  const hz = d.hangNotes || null;
+  if (!hz || !hz.unresolved || !hz.unresolved.length) return '';
+  return hz.unresolved.map((w, k) => `<button class="btn sm" data-hangcheck="${k}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>垂れ壁</span><b style="color:var(--bad)">場所が決められませんでした</b><span class="muted" style="flex:1">「${esc(w.text)}」${esc(w.reason)}</span></button>`).join('');
+}
+
+/* ---------- 確認の流れ（採用フロー・js/review.js） ----------
+ * 読み取りの判定（辞書・タイプ補正・部屋の見分け・縮尺の検証）を「確定／類似／
+ * 要確認」にそろえた確認リスト。人の判断は drawing.review に記録し、器具の数・
+ * 部屋の見分け・明細の数に反映する。判断が無い図面では、材料も数字も従来と
+ * 全く同じ（判断ゼロ不変）。設計：~/workspace/kaku/work/adoption/ADOPTION_DESIGN.md */
+/* 家具側の候補として出す辞書カテゴリ（器具の種類に移せる物だけ） */
+const FURN_CAND_CATS = new Set(Object.keys(CATEGORY_TYPE));
+
+function reviewCtx(p) {
+  const d = p.drawing; if (!d || !d.plan) return null;
+  const S = symList(d), TF = typeFixMap(d), R = d.review || {};
+  const byK = new Map(S.filter(s => !s.furn).map(s => [s.k, s]));
+  const fixtures = [];
+  (d.fixtures || []).forEach((x, k) => {
+    const s = byK.get(k); if (!s || !x) return;
+    const tf = TF[k];
+    fixtures.push({ k, b: x.b, t: x.t, shown: shownFixType(TF, x, k), edited: !!x.edited,
+      verdict: s.verdict, category: s.category, score: s.score, second: s.second, secondScore: s.secondScore,
+      capped: !!s.capped, sizeVeto: s.sizeVeto || null, shapeBased: !!s.shapeBased,
+      tankBand: s.tankBand != null ? true : undefined, urinalShape: !!s.urinalShape, basinShape: !!s.basinShape,
+      context: s.context || null, mine: !!s.mine, shape: s.shape || null,
+      tfShown: !!(tf && tf.shown), tfConfirm: !!(tf && tf.confirm && !tf.shown), tfRule: tf ? tf.rule : null, tfReason: tf ? tf.reason : null,
+      decision: fxDecision(R, k) });
+  });
+  const furn = S.filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category))
+    .map(s => ({ j: s.k - 10000, b: s.b, category: s.category, score: s.score, second: s.second, secondScore: s.secondScore, sizeVeto: s.sizeVeto || null, decision: furnDecision(R, s.k - 10000) }));
+  const rj = roomJudge(d);
+  const zoneNameOf = new Map();
+  (d.zones || []).forEach(z => { if (z.name) (z.faces || []).forEach(i => { if (!zoneNameOf.has(i)) zoneNameOf.set(i, z.name); }); });
+  const roomFaces = new Set();
+  (p.rooms || []).forEach(r => (r.faces || []).forEach(i => roomFaces.add(i)));
+  const planFaces = d.plan.faces || [];
+  const faces = judgeFacesOf(d).map(f => {
+    const supp = !planFaces.includes(f);
+    const poly = f.poly || [];
+    const b = poly.length >= 3 ? [Math.min(...poly.map(q => q[0])), Math.min(...poly.map(q => q[1])), Math.max(...poly.map(q => q[0])), Math.max(...poly.map(q => q[1]))] : null;
+    return { i: f.i, supp, judge: rj ? rj.map[f.i] : undefined, why: rj ? (rj.why[f.i] || []) : [], area: f.area || 0,
+      name: f.name || (supp ? '' : (zoneNameOf.get(f.i) || '')), b,
+      decision: faceDecision(R, f.i), off: !!((d.faceOff || {})[f.i]), inRoom: roomFaces.has(f.i) };
+  });
+  return { fixtures, furn, faces, fixNames: FIX_NAMES, countableTypes: Object.keys(FIX_ITEMS) };
+}
+
+const rvqCache = new WeakMap();
+function reviewQueueOf(p) {
+  const d = p && p.drawing; if (!d || !d.plan) return null;
+  const roomsSig = (p.rooms || []).map(r => (r.faces || []).join(',')).join(';');
+  const zsig = (d.zones || []).map(z => `${z.id || ''}|${z.name || ''}|${(z.faces || []).length}`).join(';');
+  const offSig = Object.keys(d.faceOff || {}).join(',');
+  const c = rvqCache.get(d);
+  if (c && c.review === d.review && c.roomsSig === roomsSig && c.zsig === zsig && c.offSig === offSig && c.faces === d.plan.faces && c.poly === d.polyFaces && c.fx === d.fixtures) return c.q;
+  const ctx = reviewCtx(p); if (!ctx) return null;
+  const q = buildReviewQueue(ctx);
+  rvqCache.set(d, { review: d.review, roomsSig, zsig, offSig, faces: d.plan.faces, poly: d.polyFaces, fx: d.fixtures, q });
+  return q;
+}
+
+/* 根拠ボード（js/docs.js）から読む確認の残り件数 */
+export function reviewSummaryOf(p) {
+  const q = reviewQueueOf(p); if (!q) return null;
+  const sc = p.drawing ? scaleCheck(p.drawing) : null;
+  const scalePending = sc && (sc.state === 'unverified' || sc.state === 'mismatch') ? 1 : 0;
+  return { remaining: q.remaining + scalePending, done: q.done.length };
+}
+
+/* 束ねの開閉（画面だけの状態。保存しない） */
+const rvOpenSigs = new Set();
+
+function reviewBlock(p) {
+  const d = p.drawing; if (!d || !d.plan) return '';
+  const q = reviewQueueOf(p); if (!q) return '';
+  const sc = scaleCheck(d);
+  const scalePending = sc.state === 'unverified' || sc.state === 'mismatch';
+  const remaining = q.remaining + (scalePending ? 1 : 0);
+  const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d);
+  if (!remaining && !q.done.length && !scaleRow && !hangRows) return '';
+  const pill = st => st === 'check' ? '<span class="pill" style="border:1px solid var(--bad);color:var(--bad)">要確認</span>'
+    : st === 'near' ? '<span class="pill warn">類似</span>' : '<span class="pill info">確定</span>';
+  const acts = it => it.kind === 'face'
+    ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="face" data-rv-key="${it.key}">部屋にする</button><button class="btn sm" data-rv-act="name" data-rv-kind="face" data-rv-key="${it.key}">名前を付ける</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="face" data-rv-key="${it.key}">区画ではない</button>`
+    : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${it.kind}" data-rv-key="${it.key}">採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${it.kind}" data-rv-key="${it.key}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${it.kind}" data-rv-key="${it.key}">却下</button>`;
+  const rowHtml = it => `<div class="row" style="gap:6px;align-items:flex-start;margin-top:6px">
+      <button class="btn sm" data-rv-act="zoom" data-rv-kind="${it.kind}" data-rv-key="${it.key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${pill(it.state)}<span style="flex:1"><b>${esc(it.title)}</b><br><span class="muted">${esc(it.reason)}</span>${it.counter ? `<br><span style="color:var(--warn)">${esc(it.counter)}</span>` : ''}</span></button>
+      <span class="row" style="gap:4px;flex:none">${acts(it)}</span></div>`;
+  const rowsHtml = q.rows.map(rw => {
+    if (rw.type === 'item') return rowHtml(rw.item);
+    const keys = rw.items.map(i => i.key).join(',');
+    const open = rvOpenSigs.has(rw.sig);
+    const warnCls = rw.items.some(i => typeof i.counter === 'string' && i.counter) && rw.items[0] && rw.counter && /接戦/.test(rw.counter) ? ' style="border:1px solid var(--warn);border-radius:8px;padding:6px"' : '';
+    return `<div${warnCls}><div class="row" style="gap:6px;align-items:flex-start;margin-top:6px">
+      <button class="btn sm" data-rv-act="zoom" data-rv-kind="${rw.kind}" data-rv-key="${rw.items[0].key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${pill(rw.state)}<span style="flex:1"><b>${esc(rw.title)} ほか（${rw.items.length}件）</b><br><span class="muted">${esc(rw.reason)}</span>${rw.counter ? `<br><span style="color:var(--warn)">${esc(rw.counter)}</span>` : ''}</span></button>
+      <span class="row" style="gap:4px;flex:none"><button class="btn sm" data-rv-act="expand" data-rv-sig="${esc(rw.sig)}">${open ? '閉じる' : '1件ずつ見る'}</button>${rw.kind === 'face'
+        ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="face" data-rv-keys="${keys}">まとめて部屋にする</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="face" data-rv-keys="${keys}">まとめて却下</button>`
+        : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`}</span></div>
+      ${open ? rw.items.map(rowHtml).join('') : ''}</div>`;
+  }).join('');
+  const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span><span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" data-rv-key="${dn.key}">取り消す</button></div>`).join('')}</div>` : '';
+  return `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">確認</b>
+    ${remaining ? `<span class="pill warn">残り ${remaining} 件</span><span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
+    ${scaleRow}${hangRows}${rowsHtml}${doneHtml}</div>`;
 }
 
 function dimSummary(d) {
@@ -794,10 +912,15 @@ function openScaleEditor(p, onDone) {
 
 function fixLinesDialog(p, after) {
   const fx = (p.drawing && p.drawing.fixtures) || [];
-  /* 種類はタイプ補正後の表示で数える（保存してある判定は変えない。js/typefix.js） */
-  const TF = typeFixMap(p.drawing);
-  const c = {}; const corrIn = {}; let nCorr = 0;
-  fx.forEach((x, k) => { const t = shownFixType(TF, x, k); c[t] = (c[t] || 0) + 1; if (TF[k] && TF[k].shown) { corrIn[t] = (corrIn[t] || 0) + 1; nCorr++; } });
+  /* 種類はタイプ補正後の表示で数える（保存してある判定は変えない。js/typefix.js）。
+   * 確認の流れの判断も重ねる：却下は数えない、採用は決めた種類で数える */
+  const TF = typeFixMap(p.drawing), R = p.drawing.review;
+  const effT = (x, k) => { const rec = fxDecision(R, k); if (rec && rec.d === 'reject') return null; return (rec && rec.d === 'adopt' && rec.t) || shownFixType(TF, x, k); };
+  const c = {}; const corrIn = {}; let nCorr = 0, nRej = 0;
+  fx.forEach((x, k) => { const t = effT(x, k); if (!t) { nRej++; return; } c[t] = (c[t] || 0) + 1; if (TF[k] && TF[k].shown) { corrIn[t] = (corrIn[t] || 0) + 1; nCorr++; } });
+  /* 種類ごとの未確認（類似・要確認で未判断）の件数 */
+  const unrev = {};
+  { const ctx = reviewCtx(p); if (ctx) ctx.fixtures.forEach(e => { if (!e.decision) { const st = fixtureState(e); if (st === 'near' || st === 'check') unrev[e.shown] = (unrev[e.shown] || 0) + 1; } }); }
   const items = masterItems();
   const types = Object.keys(c).filter(t => FIX_ITEMS[t]);
   const opts2 = (t, kind, def) => {
@@ -811,8 +934,8 @@ function fixLinesDialog(p, after) {
   const codeOfType = t => modelFor(t, eq);
   const m = modal({
     title: '図面の器具を明細に入れる', wide: true,
-    body: `<p class="small muted" style="margin-top:0">種類ごとに、入れる品目と数を確かめてください。前に入れた器具の行は入れ直します。${skip ? `「判定保留」「器具ではない」の ${skip} 個は入れません。` : ''}${nCorr ? `種類は辞書と寸法で照合した補正後の表示です（補正 ${nCorr} 件。理由は図面タブのシンボル判定の一覧で見られます）。` : ''}</p>
-      <div class="grid" style="gap:10px">${types.map(t => `<div class="card" style="padding:12px" data-ft="${t}"><div class="row" style="margin-bottom:8px"><b>${esc(FIX_NAMES[t])}</b><span class="pill info">図面で ${c[t]} 個</span>${corrIn[t] ? `<span class="pill warn">うち補正 ${corrIn[t]} 件</span>` : ''}${codeOfType(t) ? `<span class="pill ok">図面の品番 ${esc(codeOfType(t))}</span>` : ''}</div>
+    body: `<p class="small muted" style="margin-top:0">種類ごとに、入れる品目と数を確かめてください。前に入れた器具の行は入れ直します。${skip ? `「判定保留」「器具ではない」の ${skip} 個は入れません。` : ''}${nRej ? `確認で却下した ${nRej} 個は数えていません。` : ''}${nCorr ? `種類は辞書と寸法で照合した補正後の表示です（補正 ${nCorr} 件。理由は図面タブのシンボル判定の一覧で見られます）。` : ''}</p>
+      <div class="grid" style="gap:10px">${types.map(t => `<div class="card" style="padding:12px" data-ft="${t}"><div class="row" style="margin-bottom:8px"><b>${esc(FIX_NAMES[t])}</b><span class="pill info">図面で ${c[t]} 個</span>${corrIn[t] ? `<span class="pill warn">うち補正 ${corrIn[t]} 件</span>` : ''}${unrev[t] ? `<span class="pill warn">未確認 ${unrev[t]} 件</span>` : ''}${codeOfType(t) ? `<span class="pill ok">図面の品番 ${esc(codeOfType(t))}</span>` : ''}</div>
         <div class="grid g3"><label class="f">本体<select class="in" data-k="body">${opts2(t, 'mat', FIX_ITEMS[t][0])}</select></label>
         <label class="f">取付の手間<select class="in" data-k="labor">${opts2(t, 'labor', FIX_ITEMS[t][1])}</select></label>
         <label class="f">数<input class="in num" type="number" inputmode="numeric" data-k="n" value="${c[t]}"></label></div></div>`).join('') || '<p class="muted">明細に入れられる器具がありません。</p>'}</div>`,
@@ -827,7 +950,7 @@ function fixLinesDialog(p, after) {
       ['body', 'labor'].forEach(k => {
         const id = $(`[data-k=${k}]`, row).value; const it = id && items.find(i => i.id === id); if (!it) return;
         /* ステンレス流しは寸法で作ってもらう物なので、図面の大きさ（長さ×奥行）を規格に書いておく */
-        const dim = t === 'trough' && k === 'body' ? [...new Set(fx.filter((x, xi) => shownFixType(TF, x, xi) === t && x.b).map(x => { const a = Math.abs(x.b[2] - x.b[0]), b2 = Math.abs(x.b[3] - x.b[1]); return `長さ${fmt(Math.max(a, b2), 2)}m×奥行${fmt(Math.min(a, b2), 2)}m`; }))].join('・') : '';
+        const dim = t === 'trough' && k === 'body' ? [...new Set(fx.filter((x, xi) => effT(x, xi) === t && x.b).map(x => { const a = Math.abs(x.b[2] - x.b[0]), b2 = Math.abs(x.b[3] - x.b[1]); return `長さ${fmt(Math.max(a, b2), 2)}m×奥行${fmt(Math.min(a, b2), 2)}m`; }))].join('・') : '';
         p.lines.push({ id: uid('l'), itemId: it.id, name: it.name, spec: [it.spec, dim].filter(Boolean).join(' '), unit: it.unit, kind: it.kind, price: it.price || '', cost: '', loss: '', sheet: 0, cat: it.cat, qty: n, basis: null, fromFix: t, ...(k === 'body' && codeOfType(t) ? { code: codeOfType(t) } : {}) });
         added++;
       });
@@ -1104,8 +1227,14 @@ function stepRooms(ctx) {
   const BACKS = [['N', '上'], ['E', '右'], ['S', '下'], ['W', '左']];
   const fxList = () => (p.drawing && p.drawing.fixtures) || [];
   /* 図面に出す器具：タイプ補正がある物は補正後の種類で描く（保存データはそのまま。
-   * 並びと数は fxList と同じなので、タップの番号もそのまま合う） */
-  const fxDisplayList = () => { const fx = fxList(); if (!p.drawing) return fx; const TF = typeFixMap(p.drawing); return fx.map((x, k) => (TF[k] && TF[k].shown) ? { ...x, t: TF[k].shown, ot: x.t } : x); };
+   * 並びと数は fxList と同じなので、タップの番号もそのまま合う）。
+   * 確認の流れの判断が付いた器具は、採用＝決めた種類を最優先で描き、却下＝灰色＋斜線、
+   * 採用済み＝✓ の印（rv）を付ける。判断が無ければ従来と全く同じ */
+  const fxDisplayList = () => { const fx = fxList(); if (!p.drawing) return fx; const TF = typeFixMap(p.drawing); const R = p.drawing.review;
+    return fx.map((x, k) => { const rec = fxDecision(R, k);
+      if (rec && rec.d === 'reject') return { ...x, rv: 'reject' };
+      const t = (rec && rec.d === 'adopt' && rec.t) || (TF[k] && TF[k].shown);
+      return t ? { ...x, t, ot: x.t, ...(rec ? { rv: 'adopt' } : {}) } : x; }); };
   const owner = () => { const m = new Map(); p.rooms.forEach(r => (r.faces || []).forEach(i => m.set(i, r.color)));
     /* 隣にまとめた区画は、まとめ先の部屋の色で出す */
     Object.entries((p.drawing && p.drawing.faceJoin) || {}).forEach(([a, b]) => { if (!m.has(+a) && m.has(b)) m.set(+a, m.get(b)); });
@@ -1458,7 +1587,11 @@ function stepRooms(ctx) {
     if (p.drawing && p.drawing.plan) {
       view = planView(body.querySelector('#dwgView'), p.drawing.plan, {
         keep: keepV,
-        selected: () => (supSel.size ? new Set([...sel, ...supSel]) : sel), owner, fixtures: fxDisplayList, symbols: () => symList(p.drawing).map(s => ({ b: s.b, color: SYM_VERDICTS[s.verdict].color, label: s.verdict === 'hit' ? s.category : s.verdict === 'near' ? '類似' : '不明', on: s.k === symSel })), roomJudge: () => roomJudgeEntries(p.drawing), zones: () => zoneEntries(p.drawing, zoneSel), bg: p.drawing.bg && p.sketch && p.sketch.img ? { ...p.sketch.img, s: p.drawing.bg.s } : null, fixSel: () => (mode === 'fix' ? fsel : -1), mode: () => mode, fixG: p.drawing.fixG || '', fixGd: p.drawing.fixGd || '',
+        selected: () => (supSel.size ? new Set([...sel, ...supSel]) : sel), owner, fixtures: fxDisplayList, symbols: () => { const R = p.drawing.review; const q = reviewQueueOf(p); const waitFx = new Set(), waitFurn = new Set();
+          if (q) q.rows.forEach(rw => (rw.type === 'item' ? [rw.item] : rw.items).forEach(it => { if (it.kind === 'fx') waitFx.add(it.key); else if (it.kind === 'furn') waitFurn.add(it.key); }));
+          return symList(p.drawing).map(s => { const rec = s.furn ? furnDecision(R, s.k - 10000) : fxDecision(R, s.k);
+            const rv = rec ? rec.d : (s.furn ? (waitFurn.has(s.k - 10000) ? 'wait' : '') : (waitFx.has(s.k) ? 'wait' : ''));
+            return { b: s.b, color: SYM_VERDICTS[s.verdict].color, label: s.verdict === 'hit' ? s.category : s.verdict === 'near' ? '類似' : '不明', on: s.k === symSel, ...(rv ? { rv } : {}) }; }); }, roomJudge: () => { const q = reviewQueueOf(p); const wf = new Set(); if (q) q.rows.forEach(rw => (rw.type === 'item' ? [rw.item] : rw.items).forEach(it => { if (it.kind === 'face') wf.add(it.key); })); return roomJudgeEntries(p.drawing, wf); }, zones: () => zoneEntries(p.drawing, zoneSel), bg: p.drawing.bg && p.sketch && p.sketch.img ? { ...p.sketch.img, s: p.drawing.bg.s } : null, fixSel: () => (mode === 'fix' ? fsel : -1), mode: () => mode, fixG: p.drawing.fixG || '', fixGd: p.drawing.fixGd || '',
         /* 補足区画もタップで選べるようにする（部屋の見分けの対象と同じ範囲：v2 に差し替え中は出さない） */
         extraFaces: p.drawing.reader === 'v2' ? [] : (p.drawing.polyFaces || []).map(f => ({ i: f.i, poly: f.poly, area: f.area, cx: f.cx, cy: f.cy })),
         extraTools: `<button class="iconbtn" data-act="dwgFs" title="${dwgFs ? '全画面をやめる' : '全画面で編集する'}" aria-label="${dwgFs ? '全画面をやめる' : '全画面で編集する'}">${icon(dwgFs ? 'shrink' : 'full')}</button>`,
@@ -1630,6 +1763,12 @@ function stepRooms(ctx) {
         p.rooms.forEach(r => { if (r.src === 'plan') { r.src = 'plan-old'; delete r.faces; } });
         /* 手入力の換算係数は、同じ名前の図面を読み直した時だけ引き継ぐ（別の図面には持ち込まない） */
         const prevScaleUser = (p.drawing && p.drawing.fileName === (cad ? [cad] : files).map(f => f.name).join('、')) ? userCoef(p.drawing) : null;
+        /* 確認の流れの判断も、同じ名前の図面を読み直した時だけ引き継ぐ（決め2=A）。
+         * 材料（前の器具と家具側の候補の判定）は、図面を差し替える前に取っておく */
+        const prevReview = (p.drawing && p.drawing.fileName === (cad ? [cad] : files).map(f => f.name).join('、')) ? (p.drawing.review || null) : null;
+        const prevFx = prevReview ? (p.drawing.fixtures || []) : null;
+        let prevFurnV = [];
+        if (prevReview) { try { prevFurnV = symList(p.drawing).filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category)).map(s => ({ j: s.k - 10000, b: s.b, category: s.category })); } catch (e2) { prevFurnV = []; } }
         p.drawing = { fileName: (cad ? [cad] : files).map(f => f.name).join('、'), at: Date.now(), plan: res.plan, fixtures: cad ? res.fixtures : null, open: cad ? res.open : null, doors: cad ? (res.doorList || []) : [], fixG: cad ? res.fixG : '', fixGd: cad ? res.fixGd : '', dims, dimCheck };
         if (prevScaleUser !== null) p.drawing.scaleUser = prevScaleUser;
         /* 器具の救済：壁も器具も同じレイヤーに描く図面では、読み取りが壁のレイヤーごと外して器具が消える。
@@ -1716,6 +1855,31 @@ function stepRooms(ctx) {
             }
           }
         } catch (e2) { console.warn('器具への昇格に失敗', e2); } }
+        /* 確認の流れの引き継ぎ（決め2=A）：器具の判断だけを、指紋（外形＋元の種類＋
+         * 出どころ）の完全一致で移す。同じ指紋が複数ある物は移さない。区画の判断は
+         * 移さない（リセット）。昇格済みの補足区画は、外形が一致する新しい補足を
+         * plan.faces 側に戻して残す */
+        if (cad && prevReview) { try {
+          const newFurnV = symList(p.drawing).filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category)).map(s => ({ j: s.k - 10000, b: s.b, category: s.category }));
+          const carried = carryFixtureDecisions(prevReview, prevFx || [], prevFurnV, allFixtures, newFurnV);
+          const R = { fx: carried.fx, furn: carried.furn, faces: {}, zones: {} };
+          carried.adoptFurn.forEach(af => { const c = (p.drawing.furn || [])[af.j]; if (!c) return;
+            if (!allFixtures.some(x => x && x.src === 'review' && x.fromFurn === af.j)) { allFixtures.push({ b: af.b, t: af.t, src: 'review', fromFurn: af.j, edited: true }); p.drawing.fixtures = allFixtures; } });
+          const prom = prevReview.promoted || [];
+          if (prom.length && (p.drawing.polyFaces || []).length) {
+            const pkey = P => (P || []).map(q => `${Math.round(q[0] * 1000)},${Math.round(q[1] * 1000)}`).join(';');
+            const left = [];
+            for (const pf of p.drawing.polyFaces) {
+              const hit = prom.find(q => Math.abs((q.area || 0) - (pf.area || 0)) < 0.01 && pkey(q.poly) === pkey(pf.poly));
+              if (hit) { const i = Math.max(-1, ...p.drawing.plan.faces.map(f => f.i)) + 1; const no = Math.max(0, ...p.drawing.plan.faces.map(f => f.no || 0)) + 1;
+                p.drawing.plan = { ...p.drawing.plan, faces: [...p.drawing.plan.faces, { i, no, name: hit.name || pf.name || '', area: pf.area, peri: pf.peri, ch: pf.ch || 0, poly: pf.poly, cx: pf.cx, cy: pf.cy, supp: true }] };
+                R.promoted = [...(R.promoted || []), { poly: pf.poly, area: pf.area, peri: pf.peri, name: hit.name || '' }]; }
+              else left.push(pf);
+            }
+            p.drawing.polyFaces = left;
+          }
+          if (Object.keys(R.fx).length || Object.keys(R.furn).length || (R.promoted && R.promoted.length)) p.drawing.review = R;
+        } catch (e2) { console.warn('確認の判断の引き継ぎに失敗', e2); } }
         if (cad && res.v2) { try { const P2 = { faces: res.v2.faces }; orderFacesOf(P2);
           /* 扉の無い開口は「区画の辺に壁の線が無い所」で決めるので、区画の形が壁の線に沿っていないと、辺のほとんどが開口になる。
            * 開口が周りの3割以上になる区画は、形が合っていないと見て、扉の無い開口を引かない（分からない物を引かない。ドアは残す） */
@@ -1810,6 +1974,106 @@ function stepRooms(ctx) {
     const k = e.target.dataset.fx;
     if (k && fsel >= 0) { const x = fxList()[fsel]; if (!x) return; x[k] = e.target.value; x.edited = true; if (k === 'back' || k === 't') x.out = null; touch(p); paintSel(); }
   });
+  /* ---------- 確認の流れの操作（js/review.js・設計 §2.2） ---------- */
+  /* 器具の判断の後の描き直し。縮尺の推定（symScale）は読み込み時の値のまま凍結する：
+   * 却下した器具を便器の標本から外して推定し直すと、三井屋では係数が 1→0.86 に
+   * 跳んで図面全体の辞書判定・数が入れ替わってしまう（実測。ADOPTION_RESULTS.md）。
+   * 判断は「記録」であって読み取りのやり直しではないので、標本の除外は器具の数と
+   * 部屋の見分けの根拠にだけ効かせ、係数を直す入口は要確認リストの手入力に一本化する */
+  const rvAfterFx = () => { touch(p); draw(); };
+  /* 補足区画を plan.faces へ昇格する（「区画を足す」と同じ作り。昇格の記録は
+   * drawing.review.promoted に置き、読み直しの時に plan.faces 側へ戻す） */
+  const promoteSuppFace = pf => {
+    const d = p.drawing, plan = d.plan; if (!plan || !pf) return null;
+    const i = Math.max(-1, ...plan.faces.map(f => f.i)) + 1;
+    const no = Math.max(0, ...plan.faces.map(f => f.no || 0)) + 1;
+    const face = { i, no, name: pf.name || '', area: pf.area, peri: pf.peri, ch: pf.ch || 0, poly: pf.poly, cx: pf.cx, cy: pf.cy, supp: true };
+    d.plan = { ...plan, faces: [...plan.faces, face] };
+    d.polyFaces = (d.polyFaces || []).filter(f => f !== pf);
+    const R = { ...(d.review || {}) };
+    R.promoted = [...(R.promoted || []), { poly: face.poly, area: face.area, peri: face.peri, name: face.name }];
+    d.review = R;
+    return face;
+  };
+  /* 判断の実行。kind: 'fx'|'furn'|'face'、keys: 対象の番号（束ねは複数）、act: 'adopt'|'reject'|'undo' */
+  const rvDecide = (kind, keys, act, typeT) => {
+    const d = p.drawing; if (!d) return;
+    const now = Date.now();
+    if (kind === 'fx') {
+      const TF = typeFixMap(d);
+      keys.forEach(k => { const x = (d.fixtures || [])[k]; if (!x) return;
+        if (act === 'adopt') d.review = withFxDecision(d.review, k, { d: 'adopt', t: typeT || shownFixType(TF, x, k), at: now, fp: fxFingerprint(x) });
+        else if (act === 'reject') d.review = withFxDecision(d.review, k, { d: 'reject', at: now, fp: fxFingerprint(x) });
+        else if (act === 'undo') d.review = withFxDecision(d.review, k, null); });
+      rvAfterFx(); return;
+    }
+    if (kind === 'furn') {
+      const S = symList(d);
+      keys.forEach(j => { const c = (d.furn || [])[j]; if (!c) return;
+        const se = S.find(s => s.furn && s.k === 10000 + j);
+        const fp = furnFingerprint(c, se && se.category);
+        if (act === 'adopt') { const t = typeT || CATEGORY_TYPE[se && se.category]; if (!t) return;
+          d.review = withFurnDecision(d.review, j, { d: 'adopt', t, at: now, fp });
+          const L = d.fixtures = d.fixtures || [];
+          if (!L.some(x => x && x.src === 'review' && x.fromFurn === j)) L.push({ b: c.b, t, src: 'review', fromFurn: j, edited: true });
+        } else if (act === 'reject') d.review = withFurnDecision(d.review, j, { d: 'reject', at: now, fp });
+        else if (act === 'undo') { const rec = furnDecision(d.review, j);
+          if (rec && rec.d === 'adopt') d.fixtures = (d.fixtures || []).filter(x => !(x && x.src === 'review' && x.fromFurn === j));
+          d.review = withFurnDecision(d.review, j, null); } });
+      rvAfterFx(); return;
+    }
+    /* 区画 */
+    if (act === 'reject') {
+      keys.forEach(i => { const f = judgeFacesOf(d).find(q => String(q.i) === String(i)); if (!f) return;
+        if ((d.plan.faces || []).includes(f)) {
+          d.faceOff = d.faceOff || {}; d.faceOff[f.i] = true;
+          if (d.faceJoin) { delete d.faceJoin[f.i]; Object.keys(d.faceJoin).forEach(a => { if (String(d.faceJoin[a]) === String(f.i)) delete d.faceJoin[a]; }); if (!Object.keys(d.faceJoin).length) delete d.faceJoin; }
+        }
+        d.review = withFaceDecision(d.review, f.i, { d: 'reject', at: now }); });
+      touch(p); draw(); return;
+    }
+    if (act === 'undo') {
+      keys.forEach(i => { const rec = faceDecision(d.review, i); if (!rec) return;
+        if (rec.d === 'reject' && d.faceOff) { delete d.faceOff[i]; if (!Object.keys(d.faceOff).length) delete d.faceOff; }
+        d.review = withFaceDecision(d.review, i, null); });
+      touch(p); draw(); return;
+    }
+    if (act === 'adopt') {
+      const ids = [];
+      keys.forEach(i => { const f = judgeFacesOf(d).find(q => String(q.i) === String(i)); if (!f) return;
+        if ((d.plan.faces || []).includes(f)) ids.push(f.i);
+        else { const nf = promoteSuppFace(f); if (nf) ids.push(nf.i); } });
+      if (!ids.length) return;
+      resetUndo(p);   // plan が変わるので、ここが「元に戻す」の境目（区画を足すと同じ）
+      sel.clear(); supSel.clear(); ids.forEach(i => sel.add(i));
+      makeRooms(ids.length > 1);
+    }
+  };
+  /* 種類を決める画面：辞書の1位・2位→接戦の時は洗面器・手洗い→全種類（js/review.js の typeCandidates） */
+  const openRvTypePicker = (kind, keys) => {
+    const ctx = reviewCtx(p); if (!ctx) return;
+    const first = kind === 'fx' ? ctx.fixtures.find(e => e.k === keys[0]) : ctx.furn.find(e => e.j === keys[0]);
+    if (!first) return;
+    const cands = typeCandidates(first, Object.keys(FIX_NAMES).filter(t => t !== 'unknown' && t !== 'other'));
+    const m = modal({ title: '種類を決める', body: `
+      <p class="small muted" style="margin-top:0">${keys.length > 1 ? `${keys.length} 件まとめて、同じ種類にします。` : ''}辞書の候補が上に来ています。違うと思ったら、下の一覧から選んでください。</p>
+      <div class="grid" style="gap:6px">${cands.map(t => `<button class="btn" data-t="${t}">${esc(FIX_NAMES[t] || t)}</button>`).join('')}
+      <button class="btn ghost danger" data-t="__reject">器具ではない（却下）</button></div>`,
+      foot: `<button class="btn" data-close>やめる</button>` });
+    m.el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { const t = b.dataset.t; m.close();
+      if (t === '__reject') rvDecide(kind, keys, 'reject'); else rvDecide(kind, keys, 'adopt', t); });
+  };
+  /* 区画に名前を付ける（部屋にする時の名前になる） */
+  const openRvFaceName = i => {
+    const d = p.drawing; const f = judgeFacesOf(d).find(q => String(q.i) === String(i)); if (!f) return;
+    const m = modal({ title: '区画の名前', body: `
+      <p class="small muted" style="margin-top:0">この区画の名前です。部屋にする時は、この名前が部屋の名前になります。</p>
+      <label class="f">名前<input class="in" id="rvFaceName" type="text" value="${esc(f.name || '')}" placeholder="例：便所"></label>`,
+      foot: `<button class="btn" data-close>やめる</button><button class="btn primary" data-save>決める</button>` });
+    const input = m.el.querySelector('#rvFaceName');
+    m.el.querySelector('[data-save]').onclick = () => { f.name = input.value.trim(); m.close(); touch(p); draw(); };
+    setTimeout(() => { try { input.focus(); } catch (e) { /* そのまま */ } }, 60);
+  };
   body.addEventListener('click', async e => {
     const fsb = e.target.closest('[data-act="dwgFs"]');
     if (fsb) { dwgFs = !dwgFs; document.body.classList.toggle('dwg-fs-on', dwgFs); draw(); return; }
@@ -1818,10 +2082,22 @@ function stepRooms(ctx) {
       symSel = symSel === k ? -1 : k;
       if (s && view) { view.symShow(); view.paint(); if (symSel >= 0) { const pd = 0.6; view.zoomTo([s.b[0] - pd, s.b[1] - pd, s.b[2] + pd, s.b[3] + pd]); } }
       const symBox = body.querySelector('#dwgSym'); if (symBox) symBox.innerHTML = symSummary(p.drawing, symSel); return; }
+    const rvb = e.target.closest('[data-rv-act]');
+    if (rvb) { const act = rvb.dataset.rvAct, kind = rvb.dataset.rvKind;
+      if (act === 'expand') { const sig = rvb.dataset.rvSig; if (rvOpenSigs.has(sig)) rvOpenSigs.delete(sig); else rvOpenSigs.add(sig);
+        const rvBox = body.querySelector('#dwgReview'); if (rvBox) rvBox.innerHTML = reviewBlock(p); return; }
+      const keys = rvb.dataset.rvKeys ? rvb.dataset.rvKeys.split(',').map(s => (kind === 'face' ? s : +s)) : [kind === 'face' ? rvb.dataset.rvKey : +rvb.dataset.rvKey];
+      if (act === 'zoom') { const ctx = reviewCtx(p); if (!ctx) return;
+        const en = kind === 'fx' ? ctx.fixtures.find(q => q.k === keys[0]) : kind === 'furn' ? ctx.furn.find(q => q.j === keys[0]) : ctx.faces.find(q => String(q.i) === String(keys[0]));
+        if (en && en.b && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); const pd = 0.6; view.zoomTo([en.b[0] - pd, en.b[1] - pd, en.b[2] + pd, en.b[3] + pd]); } return; }
+      if (act === 'name') { openRvFaceName(keys[0]); return; }
+      if (act === 'type') { openRvTypePicker(kind, keys); return; }
+      if (act === 'adopt' && kind === 'fx' && !keys.some(k => { const TF = typeFixMap(p.drawing); const x = (p.drawing.fixtures || [])[k]; return x && FIX_ITEMS[shownFixType(TF, x, k)]; })) { openRvTypePicker(kind, keys); return; }
+      rvDecide(kind, keys, act); return; }
     const scb = e.target.closest('[data-scalecheck]');
     if (scb) { const tg = scaleTargetFor(p.drawing);
       if (view && tg) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo(tg); }
-      const done = () => { const dimBox = body.querySelector('#dwgDim'); if (dimBox) dimBox.innerHTML = dimSummary(p.drawing); const symBox = body.querySelector('#dwgSym'); if (symBox) symBox.innerHTML = symSummary(p.drawing, symSel); paintSel(); };
+      const done = () => { const dimBox = body.querySelector('#dwgDim'); if (dimBox) dimBox.innerHTML = dimSummary(p.drawing); const symBox = body.querySelector('#dwgSym'); if (symBox) symBox.innerHTML = symSummary(p.drawing, symSel); const rvBox = body.querySelector('#dwgReview'); if (rvBox) rvBox.innerHTML = reviewBlock(p); paintSel(); };
       setTimeout(() => openScaleEditor(p, done), view && tg ? 350 : 0);
       return; }
     const hgb = e.target.closest('[data-hangcheck]');
@@ -2058,6 +2334,10 @@ function stepRooms(ctx) {
       }
       if (a === 'unassign') {
         const plan = p.drawing.plan, ids = new Set([...sel]);
+        /* 区画が無くなって消える部屋に仕上げの行が付いていたら、行数を出して確かめる（黙って消さない） */
+        const wouldEmpty = p.rooms.filter(r => r.src === 'plan' && r.faces && r.faces.length && r.faces.every(i => ids.has(i)));
+        const ln = p.lines.filter(l => l.basis && Array.isArray(l.basis.rooms) && l.basis.rooms.some(id => wouldEmpty.some(r => r.id === id))).length;
+        if (ln && !(await ask('部屋が消えます', `区画を外すと ${wouldEmpty.length} 部屋が消えます。その部屋には仕上げの行が ${ln} 件付いていて、行の「部屋」の結び付きが外れます（行そのものは残ります）。続けますか？`, { ok: '続ける', danger: true }))) return;
         p.rooms.forEach(r => { if (!r.faces || !r.faces.some(i => ids.has(i))) return; r.faces = r.faces.filter(i => !ids.has(i));
           if (r.faces.length) { setGeo(r); if (p.drawing.open) r.openRuns = roomOpenRuns(r.faces, plan, p.drawing.open);
             if (/^区画 [\d・]+$/.test(r.name || '')) r.name = `区画 ${r.faces.map(i => (plan.faces.find(f => f.i === i) || {}).no).sort((x, y) => x - y).join('・')}`; } });
@@ -2145,11 +2425,16 @@ function stepRooms(ctx) {
     if (a.dataset.act === 'dupRoom') { const c = JSON.parse(JSON.stringify(r)); c.id = uid('r'); c.name = r.name + '（コピー）'; p.rooms.splice(p.rooms.indexOf(r) + 1, 0, c); }
     if (a.dataset.act === 'delRoom') {
       const used = p.lines.filter(l => l.basis && Array.isArray(l.basis.rooms) && l.basis.rooms.includes(r.id));
-      const idx = p.rooms.indexOf(r);
-      p.rooms.splice(idx, 1);
-      used.forEach(l => { l.basis.rooms = l.basis.rooms.filter(id => id !== r.id); });
-      touch(p); draw();
-      toast(`「${r.name}」を消しました`, { action: '元に戻す', onAction: () => { p.rooms.splice(idx, 0, r); used.forEach(l => l.basis.rooms.push(r.id)); touch(p); draw(); } });
+      const doDel = () => {
+        const idx = p.rooms.indexOf(r);
+        p.rooms.splice(idx, 1);
+        used.forEach(l => { l.basis.rooms = l.basis.rooms.filter(id => id !== r.id); });
+        touch(p); draw();
+        toast(`「${r.name}」を消しました`, { action: '元に戻す', onAction: () => { p.rooms.splice(idx, 0, r); used.forEach(l => l.basis.rooms.push(r.id)); touch(p); draw(); } });
+      };
+      /* 仕上げの行が付いている部屋は、行数を出して確かめてから消す（黙って消さない） */
+      if (used.length) { ask(`「${r.name}」を消しますか？`, `この部屋には仕上げの行が ${used.length} 件付いています。部屋を消すと、その行の「部屋」の結び付きが外れます（行そのものは残ります）。`, { ok: '消す', danger: true }).then(yes => { if (yes) doDel(); }); }
+      else doDel();
       return;
     }
     touch(p); draw();

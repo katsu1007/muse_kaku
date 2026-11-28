@@ -30,10 +30,17 @@ function fixSymbol(x, lw) {
   return `<g>${g}</g>`;
 }
 
-/* 見つけた器具の印：図面の器具の絵はそのまま見せて、その周りに種類の色の点線の枠だけを付ける（文字は出さない） */
+/* 見つけた器具の印：図面の器具の絵はそのまま見せて、その周りに種類の色の点線の枠だけを付ける（文字は出さない）。
+ * 確認の流れ（js/review.js）の判断が付いた器具は x.rv で印を変える：却下は灰色＋斜線、
+ * 採用は右上に小さな ✓。rv が無い器具は従来と全く同じ */
 function fixBox(x, lw, on) {
-  const [x0, y0, x1, y1] = x.b, c = FIX_COLOR[x.t] || '#9aa7b8', pad = lw * 3;
-  return `<rect x="${x0 - pad}" y="${-y1 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="${lw * 3}" fill="${c}" fill-opacity="${on ? '.35' : '.1'}" stroke="${on ? 'var(--accent)' : c}" stroke-width="${lw * (on ? 3.5 : 1.6)}" ${on ? '' : `stroke-dasharray="${lw * 4} ${lw * 2.5}"`}><title>${FIX_LABEL[x.t] || ''}</title></rect>`;
+  const [x0, y0, x1, y1] = x.b, pad = lw * 3;
+  if (x.rv === 'reject') {
+    return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="${lw * 3}" fill="#9aa7b8" fill-opacity=".12" stroke="#9aa7b8" stroke-width="${lw * 1.6}"><title>器具ではない（確認で却下）</title></rect><line x1="${x0 - pad}" y1="${-y0 + pad}" x2="${x1 + pad}" y2="${-y1 - pad}" stroke="#9aa7b8" stroke-width="${lw * 1.6}"/></g>`;
+  }
+  const c = FIX_COLOR[x.t] || '#9aa7b8';
+  const chk = x.rv === 'adopt' ? `<text x="${x1 + pad}" y="${-y1 - pad}" font-size="${Math.max(0.12, lw * 14)}" fill="#43b581" font-weight="700">✓</text>` : '';
+  return `<rect x="${x0 - pad}" y="${-y1 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="${lw * 3}" fill="${c}" fill-opacity="${on ? '.35' : '.1'}" stroke="${on ? 'var(--accent)' : c}" stroke-width="${lw * (on ? 3.5 : 1.6)}" ${on ? '' : `stroke-dasharray="${lw * 4} ${lw * 2.5}"`}><title>${FIX_LABEL[x.t] || ''}</title></rect>${chk}`;
 }
 
 /* 通り芯を出すか（端末に覚える。前のKAKUと同じ） */
@@ -44,13 +51,20 @@ const symOn = () => { try { return localStorage.getItem('muse-sym') !== '0'; } c
 const rjOn = () => { try { return localStorage.getItem('muse-rjudge') !== '0'; } catch (e) { return true; } };   // 部屋の見分けの色（最初は出す）
 const znOn = () => { try { return localStorage.getItem('muse-zones') !== '0'; } catch (e) { return true; } };   // ゾーン分けの色（最初は出す）
 
-/* シンボルの色の印：判定の色で塗り＋枠＋名前。選んだ物（on）は枠を太くして目立たせる */
+/* シンボルの色の印：判定の色で塗り＋枠＋名前。選んだ物（on）は枠を太くして目立たせる。
+ * 確認の流れの印（s.rv）：未確認の類似・要確認は枠を太く、採用は ✓、却下は灰色＋斜線 */
 function symMark(s, lw) {
-  const [x0, y0, x1, y1] = s.b, c = s.color, pad = lw * (s.on ? 5 : 3);
+  const [x0, y0, x1, y1] = s.b, pad = lw * (s.on ? 5 : 3);
   const W = x1 - x0, H = y1 - y0, cx = (x0 + x1) / 2, cy = -(y0 + y1) / 2;
   const fs = Math.max(0.09, Math.min(0.2, Math.min(W, H) * 0.42));
-  return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${W + pad * 2}" height="${H + pad * 2}" rx="${lw * 3}" fill="${c}" fill-opacity="${s.on ? '.45' : '.22'}" stroke="${s.on ? 'var(--accent)' : c}" stroke-width="${lw * (s.on ? 4 : 2)}"/>
-  <text x="${cx}" y="${cy}" font-size="${fs}" text-anchor="middle" dominant-baseline="central" fill="${c}" font-weight="700" stroke="var(--bg)" stroke-width="${fs * 0.18}" paint-order="stroke">${s.label || ''}</text></g>`;
+  if (s.rv === 'reject') {
+    return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${W + pad * 2}" height="${H + pad * 2}" rx="${lw * 3}" fill="#9aa7b8" fill-opacity=".12" stroke="#9aa7b8" stroke-width="${lw * 2}"/><line x1="${x0 - pad}" y1="${-y0 + pad}" x2="${x1 + pad}" y2="${-y1 - pad}" stroke="#9aa7b8" stroke-width="${lw * 2}"/><text x="${cx}" y="${cy}" font-size="${fs}" text-anchor="middle" dominant-baseline="central" fill="#9aa7b8" font-weight="700">却下</text></g>`;
+  }
+  const c = s.color;
+  const swd = s.on ? 4 : s.rv === 'wait' ? 3.4 : 2;
+  const chk = s.rv === 'adopt' ? `<text x="${x1 + pad}" y="${-y1 - pad}" font-size="${Math.max(0.12, lw * 14)}" fill="#43b581" font-weight="700">✓</text>` : '';
+  return `<g><rect x="${x0 - pad}" y="${-y1 - pad}" width="${W + pad * 2}" height="${H + pad * 2}" rx="${lw * 3}" fill="${c}" fill-opacity="${s.on ? '.45' : '.22'}" stroke="${s.on ? 'var(--accent)' : c}" stroke-width="${lw * swd}"/>
+  <text x="${cx}" y="${cy}" font-size="${fs}" text-anchor="middle" dominant-baseline="central" fill="${c}" font-weight="700" stroke="var(--bg)" stroke-width="${fs * 0.18}" paint-order="stroke">${s.label || ''}</text>${chk}</g>`;
 }
 export function planView(box, plan, opt = {}) {
   /* 全体の大きさ：図面のずっと遠くにぽつんとある線（三井屋の図面は 600m 下に1本）まで入れると、
@@ -132,7 +146,7 @@ export function planView(box, plan, opt = {}) {
     svg.querySelector('.syms').innerHTML = (opt.symbols ? opt.symbols() : []).map(s => symMark(s, lw)).join('');
     const rjg = svg.querySelector('.rjudge');
     /* 部屋の見分けの枠：全区画に引くと網目になって図面の線が見えなくなるので、細く・薄くする（色そのものは変えない） */
-    if (rjg) rjg.innerHTML = (opt.roomJudge ? opt.roomJudge() : []).map(e => `<polygon points="${e.poly.map(p => p[0] + ',' + -p[1]).join(' ')}" fill="${e.color}" fill-opacity="${e.op || 0}" stroke="${e.color}" stroke-opacity="${Math.round((e.so != null ? e.so : 0.9) * 55) / 100}" stroke-width="${lw * 1.1}" ${e.dash ? `stroke-dasharray="${lw * 6} ${lw * 4}"` : ''}/>`).join('');
+    if (rjg) rjg.innerHTML = (opt.roomJudge ? opt.roomJudge() : []).map(e => `<polygon points="${e.poly.map(p => p[0] + ',' + -p[1]).join(' ')}" fill="${e.color}" fill-opacity="${e.op || 0}" stroke="${e.color}" stroke-opacity="${Math.round((e.so != null ? e.so : 0.9) * 55) / 100}" stroke-width="${lw * (e.sw || 1.1)}" ${e.dash ? `stroke-dasharray="${lw * 6} ${lw * 4}"` : ''}/>`).join('');
     const zng = svg.querySelector('.zones');
     if (zng) { const ZE = v => String(v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
       zng.innerHTML = (opt.zones ? opt.zones() : []).map(e => e.poly
