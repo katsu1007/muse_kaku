@@ -24,6 +24,7 @@ import { estimateSymScale, symScaleFor, scaleCheck, scaleTargetFor, userCoef, sc
 import { correctFixtureTypes } from './typefix.js';
 import { analyzeHangWalls } from './hangwall.js';
 import { detectOpenings } from './openings.js';
+import { countElectrical, ELEC_KIND_LABEL } from './eleccount.js';
 import { buildReviewQueue, fixtureState, typeCandidates, carryFixtureDecisions, fxFingerprint, furnFingerprint, withFxDecision, withFurnDecision, withFaceDecision, fxDecision, furnDecision, faceDecision, rejectedFxKeys, CATEGORY_TYPE } from './review.js';
 import { USES, DEF_LM, needCount, pitchFor, luxOf, wirePlan, cableQty, pip, polyD } from './lighting.js';
 /* iPhone・iPad では、選べるファイルの種類を絞ると .jww・.jwc・.dxf が灰色になって選べない（iPhone がこの拡張子を知らないため）。
@@ -741,6 +742,20 @@ function openCandRowsHtml(d) {
   return cs.map((c, k) => `<button class="btn sm" data-opencand="${k}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>開口の候補</span><b style="color:var(--bad)">${esc(OPEN_KIND[c.kind] || '開口')}？ 幅 ${c.len}m</b><span class="muted" style="flex:1">${esc(c.why || '')}。壁の面積からは引いていません</span></button>`).join('');
 }
 
+/* 確認リストの図面の行：電気の拾い（js/eleccount.js が電気の図の中で数えた物。
+ * 種類ごとの件数を出し、タップでその種類の最初の記号へ飛ぶ。明細には入れていない） */
+function elecRowsHtml(d) {
+  const e = (d && d.elec) || null;
+  if (!e) return '';
+  let rows = '';
+  if (e.unable) rows += `<button class="btn sm" data-elec="__unable" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>電気の拾い</span><b style="color:var(--bad)">数えられませんでした</b><span class="muted" style="flex:1">${esc(e.why || '')}</span></button>`;
+  for (const [kind, n] of Object.entries(e.counts || {})) {
+    if (!n) continue;
+    rows += `<button class="btn sm" data-elec="${esc(kind)}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>電気の拾い</span><b>${esc(ELEC_KIND_LABEL[kind] || kind)} ${n}件</b><span class="muted" style="flex:1">電気の図として数えました。明細には入れていません</span></button>`;
+  }
+  return rows;
+}
+
 /* ---------- 確認の流れ（採用フロー・js/review.js） ----------
  * 読み取りの判定（辞書・タイプ補正・部屋の見分け・縮尺の検証）を「確定／類似／
  * 要確認」にそろえた確認リスト。人の判断は drawing.review に記録し、器具の数・
@@ -815,8 +830,8 @@ function reviewBlock(p) {
   const sc = scaleCheck(d);
   const scalePending = sc.state === 'unverified' || sc.state === 'mismatch';
   const remaining = q.remaining + (scalePending ? 1 : 0);
-  const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), openRows = openCandRowsHtml(d);
-  if (!remaining && !q.done.length && !scaleRow && !hangRows && !openRows) return '';
+  const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), openRows = openCandRowsHtml(d), elecRows = elecRowsHtml(d);
+  if (!remaining && !q.done.length && !scaleRow && !hangRows && !openRows && !elecRows) return '';
   const pill = st => st === 'check' ? '<span class="pill" style="border:1px solid var(--bad);color:var(--bad)">要確認</span>'
     : st === 'near' ? '<span class="pill warn">類似</span>' : '<span class="pill info">確定</span>';
   const acts = it => it.kind === 'face'
@@ -840,7 +855,7 @@ function reviewBlock(p) {
   const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span><span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" data-rv-key="${dn.key}">取り消す</button></div>`).join('')}</div>` : '';
   return `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">確認</b>
     ${remaining ? `<span class="pill warn">残り ${remaining} 件</span><span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
-    ${scaleRow}${hangRows}${openRows}${rowsHtml}${doneHtml}</div>`;
+    ${scaleRow}${hangRows}${openRows}${elecRows}${rowsHtml}${doneHtml}</div>`;
 }
 
 function dimSummary(d) {
@@ -1823,6 +1838,11 @@ function stepRooms(ctx) {
         /* 解析を後で作り直せるように、文字・長い線・ドアを覚えておく（解析の作りを直した時、開いただけで新しい解析になる） */
         if (cad) p.drawing.src2 = { texts: res.texts || [], rawTexts: res.rawTexts || null, segs: res.longSegs && res.longSegs.length ? res.longSegs : [], doors: res.doorList || [] };
         if (cad) { try { p.drawing.analysis = analyzeFrame({ segs: res.longSegs && res.longSegs.length ? res.longSegs : res.plan.segs, faces: res.plan.faces, texts: res.texts || [], fixtures: allFixtures, doors: res.doorList || [] }); } catch (e2) { console.warn('新しい読み取りの解析に失敗', e2); } }
+        /* 電気の拾い（js/eleccount.js）：電気の図だと分かった面の中だけで、電気レイヤーの
+         * 記号を数えて覚える（確認リストに出すだけ。明細には入れない）。ふつうの平面図では
+         * 発火せず、drawing.elec は {active:false} になる。材料（レイヤー名つきの線）は
+         * legacy.js が読み取りのついでに取る（res.lyr）。線そのものは覚えない */
+        if (cad) { try { p.drawing.elec = countElectrical({ lyrStats: (res.lyr || {}).stats || [], lyrSegs: (res.lyr || {}).segs || [], texts: res.texts || [], sheets: (p.drawing.analysis && p.drawing.analysis.sheets) || [], allSegs: res.plan.segs || [] }); } catch (e2) { console.warn('電気の拾いに失敗', e2); p.drawing.elec = { active: false, unable: false, why: '', regions: [], items: [], counts: {} }; } }
         /* ゾーン分けは解析の後（表・表題欄・図枠と確定した区画を候補に入れないため、印を渡す） */
         if (cad) { try { p.drawing.zones = computeZones({ segs: res.plan.segs || [], faces: res.plan.faces || [], texts: res.texts || [], doors: res.doorList || [], marks: (p.drawing.analysis && p.drawing.analysis.marks) || null, fixtures: allFixtures }).map(z => ({ id: uid('z'), fixed: false, ...z })); } catch (e2) { console.warn('ゾーン分けに失敗', e2); p.drawing.zones = []; } }
         /* 補足区画：区画として拾えなかった床を、自前の輪郭化（js/polygonize.js）で線そのものから作る。
@@ -2126,6 +2146,11 @@ function stepRooms(ctx) {
     const ocb = e.target.closest('[data-opencand]');
     if (ocb) { const c = ((p.drawing && p.drawing.openCand) || [])[+ocb.dataset.opencand];
       if (c && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([c.cx - 1.5, c.cy - 1.5, c.cx + 1.5, c.cy + 1.5]); }
+      return; }
+    const elb = e.target.closest('[data-elec]');
+    if (elb) { const el = (p.drawing && p.drawing.elec) || null;
+      const it = elb.dataset.elec === '__unable' ? ((el && el.regions || [])[0] || null) : ((el && el.items || []).find(q => q.kind === elb.dataset.elec) || null);
+      if (it && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([it.cx - 1.5, it.cy - 1.5, it.cx + 1.5, it.cy + 1.5]); }
       return; }
     const sreg = e.target.closest('[data-symreg]');
     if (sreg) { const s = symList(p.drawing).find(q => q.k === +sreg.dataset.symreg);

@@ -92,6 +92,19 @@ export async function readWithFixtures(file, opt = {}) {
       const allS = JSON.parse(E.eval(`(()=>{if(!RG||!RG.segs)return'null';const M=rgM(),q=v=>Math.round(v*1000)/1000,o=[];RG.segs.forEach((s,i)=>{if(RG.autoHatch&&RG.hatch&&RG.hatch.has(i))return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);o.push([q(a[0]),q(a[1]),q(b[0]),q(b[1])])});return JSON.stringify(o)})()`));
       if (Array.isArray(allS) && allS.length && allS.length <= 150000) out.allSegs = allS;
     } catch (e) { console.warn('器具の形の材料を取れませんでした', e); }
+    /* 電気の拾いの材料：レイヤー名つきの線（電気系レイヤーの物だけ）と、全レイヤーの本数・長さ・外形。
+     * 読み取りには使わない（js/eleccount.js が、電気の図だと分かった面の中でだけ数える）。
+     * 線そのものは案件に覚えず、数えた結果（drawing.elec）だけを覚える。
+     * レイヤー名の正規表現は js/eleccount.js の ELEC_LAYER_RE と同じ物を使うこと */
+    out.lyr = null;
+    try {
+      const E = W.document.getElementById('engineFrame').contentWindow;
+      const lyr = JSON.parse(E.eval(`(()=>{if(!RG||!RG.segs)return'null';const M=rgM(),q=v=>Math.round(v*1000)/1000,st={},o=[];const RE=/ELEC|LITE|LIGHT|POWR|POWER|SWITCH|FIXT|ALRM|FIRE|電気|照明|電源|感知|防災|スイッチ|コンセント/i;
+        RG.segs.forEach((s,i)=>{if(RG.autoHatch&&RG.hatch&&RG.hatch.has(i))return;const ly=String(s[0]||'');const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);const t=st[ly]||(st[ly]={n:0,len:0,x0:Infinity,y0:Infinity,x1:-Infinity,y1:-Infinity});t.n++;t.len+=Math.hypot(b[0]-a[0],b[1]-a[1]);t.x0=Math.min(t.x0,a[0],b[0]);t.y0=Math.min(t.y0,a[1],b[1]);t.x1=Math.max(t.x1,a[0],b[0]);t.y1=Math.max(t.y1,a[1],b[1]);
+          if(RE.test(ly)&&o.length<60000)o.push([ly,q(a[0]),q(a[1]),q(b[0]),q(b[1])])});
+        return JSON.stringify({stats:Object.entries(st).map(([layer,v])=>({layer,n:v.n,len:Math.round(v.len*100)/100,box:[q(v.x0),q(v.y0),q(v.x1),q(v.y1)]})),segs:o})})()`));
+      if (lyr) out.lyr = lyr;
+    } catch (e) { console.warn('電気の材料を取れませんでした', e); }
     /* 器具の救済の材料：壁のレイヤー（長い直線が長さの6割以上）なのに扉の円弧もあるレイヤーは、壁も器具も同じレイヤーに描く図面の物。
      * 読み取り（KF_build）は壁のレイヤーを丸ごと外すので、そのレイヤーの器具が消えてしまう。ここでは材料（そのレイヤーの図形と
      * レイヤーの役割）だけをもらって、器具の判定はアプリ側（js/fixrescue.js）に任せる。取れなくても読み込みは続ける */
