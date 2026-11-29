@@ -362,6 +362,34 @@ test('寸法特性：sizeVeto の付いた類似は文脈（アンカー）で�
   assert.equal(promoteChair(vetoed, { desk: false, rep: false, office: false, wet: false, anchor: true }), vetoed);
 });
 
+test('水栓の証拠分岐：中央に水栓の小円（微小線の密集）がある壁掛け形は洗面器に決着する（sw.62・三井屋 U5/U6/U7 の実測形）', () => {
+  const basin = { short: 407, long: 500, arcShare: 0.38, closed: true, dividers: 52, n: 350, coreTiny: 79 };
+  const r = classifyCluster(basin, []);
+  assert.equal(r.verdict, 'hit');
+  assert.equal(r.category, '洗面器');
+  assert.equal(r.faucet, true);
+});
+
+test('水栓の証拠分岐：coreTiny が無い・少ない物は従来どおり類似・小便器のまま', () => {
+  const noFeat = classifyCluster({ short: 407, long: 500, arcShare: 0.38, closed: true, dividers: 52, n: 350 }, []);
+  assert.equal(noFeat.verdict, 'near');
+  assert.equal(noFeat.category, '小便器');
+  const zero = classifyCluster({ short: 407, long: 500, arcShare: 0.38, closed: true, dividers: 52, n: 350, coreTiny: 0 }, []);
+  assert.equal(zero.verdict, 'near');
+  assert.equal(zero.category, '小便器');
+});
+
+test('水栓の証拠分岐：寸法帯の外・弧率の高い物には発火しない', () => {
+  /* 大天のボウル円（462×462）は sw.61 の昇格側の担当で、ここでは動かさない */
+  const bowl = classifyCluster({ short: 462, long: 462, arcShare: 1, closed: true, dividers: 0, n: 36, coreTiny: 79 }, []);
+  assert.notEqual(bowl.category, '洗面器');
+  assert.equal(bowl.faucet, undefined);
+  /* 江南・日本モウルドの椅子帯（424×502・弧率 0.77） */
+  const chair = classifyCluster({ short: 424, long: 502, arcShare: 0.77, closed: true, dividers: 0, n: 66, coreTiny: 79 }, []);
+  assert.equal(chair.category, '小便器');
+  assert.equal(chair.faucet, undefined);
+});
+
 test('消火栓：廊下壁際の浅い箱（250×800・直線のみ）はクラスタなら消火栓、寸法だけでは当てない', () => {
   const r = classifyCluster({ short: 250, long: 800, arcShare: 0, closed: true, dividers: 0 }, []);
   assert.equal(r.verdict, 'hit');

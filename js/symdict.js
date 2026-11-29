@@ -1,7 +1,7 @@
 /* シンボル辞書（認識専用）— 図面の中の図形が「何であるか」を、幾何そのものではなく
  * 特徴（寸法・縦横比・円弧の割合・閉じているか・内側の閉曲線・分割線）で照合する。
  * 目的は図面の読み取り・解釈・認識だけ。メーカーの元データは使わず、
- * 一般化したルールパターンと、商用利用可能な素材（Innerscene=CC0 1.0、
+ * 一般化したルールパターンと、商用利用可能な素材（Innerscene・CADdillo=CC0 1.0、
  * nasji.com=商用利用可・帰属不要の表明、2026-11-19確認）の実測特徴だけでできている。
  * 出典は各パターンの source に記録。幾何そのものは保持しない。
  * 認識のしきい値は類似度 0.90（2026-11-18 決定。誤認を避けるため高め）。
@@ -651,6 +651,33 @@ export const SYM_DICT = [
      "straight_back": true
     },
     "notes": "簡略記号型：矩形カウンター＋楕円ボウル。AIテスト図面 dxf_complex/07 の実測（外形600×500＋内楕円440×264）から一般化。寸法帯は JIS A 5207 の洗面器の大きさ（自治体機材標準図・広島市 令和7年度版：幅450〜610・奥行450〜480級）とも整合（2026-11-24追加）"
+   },
+   {
+    "origin": "measured",
+    "label": "caddillo-sink-comp-2（CC0実測・洗面カウンター2連）",
+    "source": {
+     "license": "CC0 1.0",
+     "ref": "https://caddillo.com/blocks/",
+     "block": "SINK-COMP-2",
+     "file": "sink-comp-2.dxf"
+    },
+    "features": {
+     "size_mm": {
+      "short": 609.6,
+      "long": 1473.2
+     },
+     "aspect": 2.42,
+     "hist": {
+      "LWPOLYLINE": 5,
+      "LINE": 29,
+      "ARC": 16,
+      "CIRCLE": 4
+     },
+     "arc_share": 0.37,
+     "closed_outline": true,
+     "inner_closed": true,
+     "n_entities": 54
+    }
    }
   ]
  },
@@ -3553,6 +3580,56 @@ export const SYM_DICT = [
      "straight_back": null
     },
     "notes": "同上。二重円（目皿＋枠）で描かれる場合（2026-11-24追加）"
+   },
+   {
+    "origin": "measured",
+    "label": "caddillo-floor-drain-round（CC0実測・丸形／目皿の直線で円弧率が下がる描き方）",
+    "source": {
+     "license": "CC0 1.0",
+     "ref": "https://caddillo.com/blocks/",
+     "block": "FLOOR-DRAIN-ROUND",
+     "file": "floor-drain-round.dxf"
+    },
+    "features": {
+     "size_mm": {
+      "short": 152.4,
+      "long": 152.4
+     },
+     "aspect": 1,
+     "hist": {
+      "CIRCLE": 3,
+      "LINE": 12
+     },
+     "arc_share": 0.2,
+     "closed_outline": true,
+     "inner_closed": true,
+     "n_entities": 15
+    }
+   },
+   {
+    "origin": "measured",
+    "label": "caddillo-trench-drain（CC0実測・線状排水）",
+    "source": {
+     "license": "CC0 1.0",
+     "ref": "https://caddillo.com/blocks/",
+     "block": "TRENCH-DRAIN",
+     "file": "trench-drain.dxf"
+    },
+    "features": {
+     "size_mm": {
+      "short": 203.2,
+      "long": 3048
+     },
+     "aspect": 15,
+     "hist": {
+      "LWPOLYLINE": 1,
+      "LINE": 22
+     },
+     "arc_share": 0,
+     "closed_outline": true,
+     "inner_closed": false,
+     "n_entities": 23
+    }
    }
   ]
  },
@@ -3589,6 +3666,73 @@ export const SYM_DICT = [
      "straight_back": null
     },
     "notes": "飲料自販機の本体寸法（幅1000〜1250×奥行700〜950級）から。正解コーパスで 800×1200 の2件が「机」と誤認されていた実測に合わせ、奥行720〜880×長さ1080〜1280 の帯に絞る（2026-11-24追加）"
+   }
+  ]
+ },
+ {
+  "id": "drinking-fountain",
+  "category": "冷水器",
+  "kind": "衛生器具",
+  "patterns": [
+   {
+    "origin": "measured",
+    "label": "caddillo-drinking-fountain（CC0実測）",
+    "source": {
+     "license": "CC0 1.0",
+     "ref": "https://caddillo.com/blocks/",
+     "block": "DRINKING-FOUNTAIN",
+     "file": "drinking-fountain.dxf"
+    },
+    "features": {
+     "size_mm": {
+      "short": 457.2,
+      "long": 457.2
+     },
+     "aspect": 1,
+     "hist": {
+      "LWPOLYLINE": 1,
+      "LINE": 8,
+      "ARC": 4,
+      "CIRCLE": 2
+     },
+     "arc_share": 0.4,
+     "closed_outline": true,
+     "inner_closed": true,
+     "n_entities": 15
+    }
+   }
+  ]
+ },
+ {
+  "id": "fire-extinguisher",
+  "category": "消火器",
+  "kind": "設備",
+  "patterns": [
+   {
+    "origin": "measured",
+    "label": "caddillo-fire-ext-cabinet（CC0実測・消火器キャビネット）",
+    "source": {
+     "license": "CC0 1.0",
+     "ref": "https://caddillo.com/blocks/fire-alarm-and-extinguishers/",
+     "block": "FIRE-EXT-CABINET",
+     "file": "fire-ext-cabinet.dxf"
+    },
+    "features": {
+     "size_mm": {
+      "short": 203.2,
+      "long": 304.8
+     },
+     "aspect": 1.5,
+     "hist": {
+      "LWPOLYLINE": 2,
+      "CIRCLE": 2,
+      "LINE": 3
+     },
+     "arc_share": 0.29,
+     "closed_outline": true,
+     "inner_closed": true,
+     "n_entities": 7
+    }
    }
   ]
  }
@@ -4065,6 +4209,41 @@ export function titleRegionFlags(boxes, regions = [], faces = [], marks = {}) {
  * guard（任意）：bareClusterFlags の該当。当たった時だけ、組み込み辞書の「検出」を
  * 表示用に「類似」へ落とす（capBareHit）。既定 false では従来と完全に同じ。
  * 戻り値は classifyBox と同じ形 */
+/* 水栓の証拠分岐（sw.62、~/workspace/kaku/work/correctness/MITSUYA_BASIN_RESULTS.md）：
+ * 壁掛け洗面器の平面記号は、水栓がボウルの中央に Ø55mm 級の小円（多数の微小線）＋
+ * 吐水口で描かれる。三井屋の洗面器3件（407×500・水栓付き、利用者が洗面台と確定）は
+ * この水栓を持つ一方、寸法・弧率だけでは小便器の署名（壁掛け式）に 0.977 で当たり、
+ * 寸法の安全弁（長辺 500 > 小便器の帯 460）で類似止まりになっていた。
+ * 分離の実測（5図面の全家具クラスタ＋器具）：
+ *   - 中央の微小線（coreTiny、furndetect が集まり自身の線で数える）: 洗面器3件 = 79本。
+ *     同寸法帯（短辺380〜440・長辺470〜530）の他クラスタは全件 0 本
+ *     （大天の小便器 420×460、江南・日本モウルドの椅子 423〜424×502 を含む）。
+ *   - 水栓の小円は同図面の器具側の洗面器（sample5-F13）でも同じ 83 本・54×58mm で再現。
+ *   - 小便器の内側の線は細長い鉢（164×368 級）で、中央に微小線の密集は無い。
+ * 発火条件は全部そろった時だけ：素の辞書の1位が小便器（確定・要確認とも）／
+ * 短辺 380〜440・長辺 470〜530（実寸）／弧率 0.50 以下／輪郭が閉じている／
+ * coreTiny 40 以上。その上で、水栓のある形として innerClosed=true を渡し、
+ * 小便器・洋式大便器を候補から外して辞書に決着させる（タンク帯の流し・SK 除外と
+ * 同じ作り）。洗面器で決着しない時は従来の判定にそのまま落とす。
+ * coreTiny が無い入力（器具の箱・旧い保存データ）では発火しない。 */
+export const FAUCET_CORE_MIN = 40;
+const FAUCET_ARC_MAX = 0.50;
+function faucetBasinEvidence(f, scale) {
+  if (f.coreTiny == null || f.coreTiny < FAUCET_CORE_MIN) return null;
+  if (f.arcShare == null || f.arcShare > FAUCET_ARC_MAX) return null;
+  if (f.closed !== true) return null;
+  const sc = (typeof scale === 'number' && Number.isFinite(scale) && scale > 0) ? scale : 1;
+  const sh = sc === 1 ? f.short : f.short / sc;
+  const lo = sc === 1 ? f.long : f.long / sc;
+  if (!(sh >= 380 && sh <= 440 && lo >= 470 && lo <= 530)) return null;
+  const ev = classifySymbol(
+    { short: f.short, long: f.long, arcShare: f.arcShare, closed: f.closed, innerClosed: true, dividers: f.dividers != null ? f.dividers : null },
+    sc, { exclude: ['小便器', '洋式大便器'] });
+  if (ev.result === '洗面器')
+    return { verdict: 'hit', category: '洗面器', score: ev.score, second: ev.second, secondScore: ev.secondScore, chairScore: ev.chairScore, faucet: true };
+  return null;
+}
+
 export function classifyCluster(f, userDict = [], ctx = null, scale = 1, guard = false) {
   const short = f && f.short, long = f && f.long;
   if (!(short > 0) || !(long > 0)) return { verdict: "unknown", category: null, score: 0, short: 0, long: 0 };
@@ -4075,6 +4254,11 @@ export function classifyCluster(f, userDict = [], ctx = null, scale = 1, guard =
       return { verdict: "hit", category: u.name, score: 1, short, long, mine: true };
   }
   const r = classifySymbol({ short, long, arcShare: f.arcShare != null ? f.arcShare : null, closed: f.closed != null ? f.closed : null, innerClosed: null, dividers: f.dividers != null ? f.dividers : null }, sc);
+  /* 水栓の証拠分岐：素の1位が小便器の時だけ、水栓の形の証拠で洗面器に決着させる */
+  if (r.category === '小便器' && r.result !== '不明') {
+    const fb = faucetBasinEvidence({ short, long, arcShare: f.arcShare, closed: f.closed, dividers: f.dividers, coreTiny: f.coreTiny }, sc);
+    if (fb) return capBareHit({ ...fb, short, long }, guard);
+  }
   if (r.result === "不明") return { verdict: "unknown", category: null, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore };
   if (r.result === "要確認") return capBareHit(promoteChair({ verdict: "near", category: r.category, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore, sizeVeto: r.sizeVeto }, ctx), guard);
   return capBareHit({ verdict: "hit", category: r.result, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore }, guard);

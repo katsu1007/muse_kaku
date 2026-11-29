@@ -12,7 +12,8 @@ const SHORT_SEG = 0.08; /* これより短い線は「曲線の近似」と見�
 const q3 = v => Math.round(v * 1000) / 1000;
 
 /* segs: [[x1,y1,x2,y2], ...]（m）。fixtures: [{ b:[x0,y0,x1,y1] }]、doors: [{ c:[x,y], r }]。
- * 戻り値: [{ b, short, long, arcShare, closed, dividers, n }]（short/long は mm、b は m） */
+ * 戻り値: [{ b, short, long, arcShare, closed, dividers, n, coreTiny }]（short/long は mm、b は m。
+ * coreTiny は中央の微小線の本数＝水栓の小円の材料、sw.62） */
 export function detectFurniture(segs, fixtures = [], doors = []) {
   const S = (segs || []).filter(s => s && s.length >= 4 && (Math.abs(s[2] - s[0]) > 1e-9 || Math.abs(s[3] - s[1]) > 1e-9));
   const n = S.length;
@@ -121,12 +122,29 @@ export function detectFurniture(segs, fixtures = [], doors = []) {
     }
     for (const c of cands) {
       c.cross = !!(c.crossH && c.crossV);
-      delete c.crossH; delete c.crossV; delete c.members;
+      delete c.crossH; delete c.crossV;
       c.dividers = Math.min(99, c.dividers);
+      /* 水栓の小円の材料（sw.62）：集まり自身の線のうち、短辺の2%以下の微小線で、
+       * 外形の中央 50%×50% に中点がある物の本数。壁掛け洗面器の水栓は Ø55mm 級の
+       * 小円が多数の微小線で描かれ、ボウルの中央に来る（三井屋の洗面器3件で79本、
+       * 同寸法帯の小便器・椅子は全件0本。~/workspace/kaku/work/correctness/
+       * MITSUYA_BASIN_RESULTS.md）。判定は symdict 側（classifyCluster の水栓分岐）。 */
+      const tinyMax = (c.short / 1000) * 0.02;
+      const ccx = (c.b[0] + c.b[2]) / 2, ccy = (c.b[1] + c.b[3]) / 2;
+      const hw = (c.b[2] - c.b[0]) * 0.25, hh = (c.b[3] - c.b[1]) * 0.25;
+      let ct = 0;
+      for (const i of c.members) {
+        const s = S[i];
+        if (Math.hypot(s[2] - s[0], s[3] - s[1]) > tinyMax) continue;
+        const mx = (s[0] + s[2]) / 2, my = (s[1] + s[3]) / 2;
+        if (Math.abs(mx - ccx) <= hw && Math.abs(my - ccy) <= hh) ct++;
+      }
+      c.coreTiny = ct;
+      delete c.members;
     }
   }
 
   /* 円だけの形（通り芯の丸印・丸い記号）は、内側に自分の線が無い・中心に十字がある場合は家具と見ない */
   return cands.filter(c => !(c.arcShare >= 0.85 && c.inner === 0) && !(c.cross && c.arcShare >= 0.6)).slice(0, 500)
-    .map(c => ({ b: c.b, short: c.short, long: c.long, arcShare: c.arcShare, closed: c.closed, dividers: c.dividers, n: c.n }));
+    .map(c => ({ b: c.b, short: c.short, long: c.long, arcShare: c.arcShare, closed: c.closed, dividers: c.dividers, n: c.n, coreTiny: c.coreTiny || 0 }));
 }

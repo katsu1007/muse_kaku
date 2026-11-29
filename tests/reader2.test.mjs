@@ -143,6 +143,20 @@ test('文字：「〜室」で終わる部屋名に役職の言葉（作成・�
   assert.equal(classify('縮尺は未入力'), 'title'); assert.equal(classify('構造図作成前'), 'title'); assert.equal(classify('承認図面'), 'title');
 });
 
+test('文字：英語の部屋名は全体一致でだけ拾う（表記ゆれは割り直して比べる）', () => {
+  /* そのままの形（z3 の実測ラベル） */
+  for (const t of ['KITCHEN', 'BATH', 'WC', 'TOILET', 'BEDROOM 1', 'BEDROOM 2', 'EXAM 1', 'EXAM 2', 'EXAM 3', 'RECEPTION', 'OFFICE', 'STORAGE', 'CLOSET', 'STAIR', 'TREATMENT', 'X-RAY', 'STAFF'])
+    assert.equal(classify(t), 'room', t);
+  /* 詰めた数字・略号＋数字・M-・区切り文字・複数形 */
+  for (const t of ['BED1', 'BED2', 'BED 1', 'BEDROOM1', 'EXAM2', 'M-BEDROOM', 'W.C.', 'W C', 'TOILETS', 'MEETING ROOMS', 'BATHROOMS', 'FAMILY ROOM', 'ENSUITE', 'EN-SUITE', 'HALF BATH', 'MASTER BATH', 'GUEST ROOM', 'WALK-IN CLOSET', 'LIVING DINING'])
+    assert.equal(classify(t), 'room', t);
+  /* 拾わない物：単独の略号（家具ラベルと区別できない）、店・動詞と紛れる単語、注記のプレースホルダ、図の題名 */
+  for (const t of ['BED', 'STAFF ONLY', 'STORE', 'WASH', 'ROOM', 'ROOM 1', 'ROOM_A', 'SOFA', 'MTG-A', 'MGR', 'EV', 'ST', '01 COMPLEX 3LDK APARTMENT PLAN', 'LIGHTING_PLAN'])
+    assert.notEqual(classify(t), 'room', t);
+  /* 器具ラベルの英語は item のまま（WC は部屋名優先で item 側では奪わない） */
+  assert.equal(classify('BASIN'), 'item'); assert.equal(classify('SHOWER'), 'item'); assert.equal(classify('URINAL'), 'item');
+});
+
 test('文字：表の中の器具の名前と、同じ行の品番を組にする（表の外の文字は使わない）', () => {
   const T = [{ t: '大便器', x: 1, y: 5 }, { t: 'CS232B+SH232BA(TOTO)', x: 2.5, y: 5.02 }, { t: '小便器', x: 1, y: 4.3 }, { t: 'UFH507CR', x: 2.5, y: 4.3 }, { t: '紙巻器', x: 1, y: 3.6 },
     { t: '大便器', x: 20, y: 5 }, { t: 'XX999', x: 21, y: 5 }];

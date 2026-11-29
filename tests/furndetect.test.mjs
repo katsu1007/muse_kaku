@@ -27,6 +27,26 @@ const chairArc = (x, y) => {
 const verdicts = (segs, fixtures = [], doors = []) =>
   detectFurniture(segs, fixtures, doors).map(c => ({ c, r: classifyCluster(c, []) }));
 
+test('coreTiny：中央の小円（微小線の集まり）を集まり自身の線で数える（sw.62・水栓の材料）', () => {
+  /* 壁掛け洗面器の模式形：外形＋吐水口の2線＋中央の小円（48本の微小線） */
+  const cx = 0.25, cy = 0.20, r = 0.028, segs = [
+    [0, 0, 0.5, 0], [0.5, 0, 0.5, 0.407], [0, 0.407, 0, 0],
+    /* 上面は吐水口の付け根に頂点を作って分ける（端点同士でつながる描き方にする） */
+    [0, 0.407, 0.24, 0.407], [0.24, 0.407, 0.26, 0.407], [0.26, 0.407, 0.5, 0.407],
+    [0.24, 0.407, 0.24, 0.23], [0.26, 0.407, 0.26, 0.23]];
+  let px = cx + r, py = cy;
+  for (let k = 1; k <= 48; k++) {
+    const a = Math.PI * 2 * k / 48, nx = cx + r * Math.cos(a), ny = cy + r * Math.sin(a);
+    segs.push([px, py, nx, ny]); px = nx; py = ny;
+  }
+  const cs = detectFurniture(segs, [], []);
+  assert.equal(cs.length, 1);
+  assert.equal(cs[0].coreTiny, 48);
+  /* 小円の無い椅子は 0 */
+  const plain = detectFurniture(chairLines(0, 0), [], []);
+  assert.equal(plain[0].coreTiny, 0);
+});
+
 test('直線の椅子が「椅子」と判定される', () => {
   const v = verdicts(chairLines(0, 0));
   assert.equal(v.length, 1);

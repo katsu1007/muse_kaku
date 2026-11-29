@@ -312,3 +312,29 @@ test('ラベル帯ガード：ゾーンの根拠で部屋になった細帯は�
   assert.equal(r.map[1], 'room');
   assert.deepEqual(r.why[1], ['ゾーン']);
 });
+
+test('大枠ガード：200㎡を超える外形区画は、中の名前・器具・ドアでは部屋にならない', () => {
+  const big = face(1, 0, 0, 25, 25, { name: '建物全体' });   // 625㎡
+  const r = judgeRooms([big], { fixtures: [{ b: [3, 3, 3.5, 3.8] }], doors: [{ c: [8, 8], m: null }] });
+  assert.equal(r.map[1], 'unknown');
+  assert.equal(r.counts.room, 0);
+});
+
+test('大枠ガード：200㎡以下の大きな部屋は従来どおり部屋になる', () => {
+  const big = face(1, 0, 0, 14, 10, { name: '工場' });       // 140㎡
+  const r = judgeRooms([big], {});
+  assert.equal(r.map[1], 'room');
+  assert.deepEqual(r.why[1], ['名前']);
+});
+
+test('大枠ガード：ゾーン・名前の近さでも外形区画は上がらない', () => {
+  const big = face(1, 0, 0, 25, 25);                          // 625㎡
+  const r = judgeRooms([big], { zones: [{ name: '事務室', faces: [1] }], texts: [{ t: '事務室', x: 25.3, y: 5 }] });
+  assert.equal(r.map[1], 'unknown');
+});
+
+test('大枠ガード：印（hold・out）は大枠でも従来どおり優先する', () => {
+  const big = face(1, 0, 0, 25, 25);
+  const r = judgeRooms([big], { marks: { 1: { s: 'hold', type: 'ring' } } });
+  assert.equal(r.map[1], 'hold');
+});

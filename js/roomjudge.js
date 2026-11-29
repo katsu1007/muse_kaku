@@ -103,11 +103,18 @@ export function judgeRooms(faces = [], { marks = {}, names = {}, fixtures = [], 
     }
   }
 
+  /* 200㎡を超える区画は図全体の輪（建物の外形）で、中に名前・器具・ドアを含むのは
+   * 当たり前なので、包含の根拠では部屋にしない（zones.js のゾーン割当でも同じ
+   * 200㎡で大枠を外している。実測：江南の建物外形 510・530㎡が「名前・器具・ドア」で
+   * 部屋になっていた）。印（out・hold）は従来どおりこの判定より優先する */
+  const isGiant = f => (f.area || 0) > 200;
+
   const map = {}, why = {}, counts = { room: 0, hold: 0, out: 0, unknown: 0, total: F.length };
   for (const f of F) {
     const m = marks[f.i] || marks[String(f.i)];
     if (m && m.s === 'out') { map[f.i] = 'out'; counts.out++; continue; }
     if (m && m.s === 'hold') { map[f.i] = 'hold'; counts.hold++; continue; }
+    if (isGiant(f)) { map[f.i] = 'unknown'; counts.unknown++; continue; }
     const w = [];
     const s = owner.get(f.i);
     if (f.name || names[f.i] || names[String(f.i)] || (s && s.has('名前'))) w.push('名前');
@@ -130,7 +137,7 @@ export function judgeRooms(faces = [], { marks = {}, names = {}, fixtures = [], 
       zinfo.set(z, { kind: zoneNameKind(z.name), hasRoom: (z.faces || []).some(i => map[i] === 'room') });
     }
     for (const f of F) {
-      if (map[f.i] !== 'unknown') continue;
+      if (map[f.i] !== 'unknown' || isGiant(f)) continue;
       const z = faceZone.get(f.i); if (!z) continue;
       const zi = zinfo.get(z); if (!zi) continue;
       let next = null;
@@ -145,7 +152,7 @@ export function judgeRooms(faces = [], { marks = {}, names = {}, fixtures = [], 
    * 3段目・4段目の直接の根拠は、この保留より強いので対象に含める。
    * 印の保留（why が無い）や直接の根拠は、今まで通り対象にしない */
   const softHold = f => map[f.i] === 'hold' && Array.isArray(why[f.i]) && why[f.i].length === 1 && why[f.i][0] === 'ゾーン';
-  const undecided = f => map[f.i] === 'unknown' || softHold(f);
+  const undecided = f => !isGiant(f) && (map[f.i] === 'unknown' || softHold(f));
   const decide = (f, kind) => { if (map[f.i] === 'hold') counts.hold--; else counts.unknown--; counts.room++; map[f.i] = 'room'; why[f.i] = [kind]; };
 
   /* 3段目：名前の近く。部屋名の文字が区画の外にあって、その縁から 0.5m 以内に
