@@ -96,3 +96,72 @@ test('複数の候補がそれぞれ上がり、番号（j）が保たれる', (
   const out = run([desk, urinal(), urinal(2.2, 1.5)], [hit('机・デスク'), hit(), hit()]);
   assert.deepEqual(out.map(o => o.j), [1, 2]);
 });
+
+/* ---- sw.61：洗面器（ボウルだけの円） ---- */
+/* 462×462 の円だけのクラスタ（中心は便所の中） */
+const bowl = (cx = 1.5, cy = 1.5, extra = {}) => ({ b: [cx - 0.231, cy - 0.231, cx + 0.231, cy + 0.231], arcShare: 1, closed: true, ...extra });
+const bowlVerdict = (extra = {}) => ({ verdict: 'near', category: '小便器', score: 0.962, secondScore: 0.953, sizeVeto: 'urinal-size', ...extra });
+
+test('便所の中のボウルだけの円（462mm・類似＋安全弁）は洗面器に上がる', () => {
+  const out = run([bowl()], [bowlVerdict()]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].t, 'counter');
+  assert.equal(out[0].category, '洗面器');
+});
+
+test('通り芯の丸印（600×600）は、同じ判定でも大きさの帯で外れる', () => {
+  const bubble = { b: [1.2, 1.2, 1.8, 1.8], arcShare: 1, closed: true };
+  assert.equal(run([bubble], [bowlVerdict()]).length, 0);
+});
+
+test('円でも短辺407mm（帯の外・三井屋型）は上がらない', () => {
+  const m = { b: [1.3, 1.25, 1.707, 1.75], arcShare: 1, closed: true };
+  assert.equal(run([m], [bowlVerdict()]).length, 0);
+});
+
+test('洗面器：寸法の安全弁が無い類似は上げない', () => {
+  assert.equal(run([bowl()], [bowlVerdict({ sizeVeto: null })]).length, 0);
+});
+
+test('洗面器：便所の外（事務室の中）の円は上がらない', () => {
+  assert.equal(run([bowl(7.5, 1.5)], [bowlVerdict()]).length, 0);
+});
+
+/* ---- sw.61：流し台（読めない双子） ---- */
+/* 445×707・円弧0.14・閉・判定不明 */
+const sinkC = (cx, cy) => ({ b: [cx - 0.2225, cy - 0.3535, cx + 0.2225, cy + 0.3535], arcShare: 0.14, closed: true });
+const unknown = () => ({ verdict: 'unknown', category: null, score: 0 });
+const yuFaces = [
+  { i: 0, poly: [[0, 0], [3, 0], [3, 3], [0, 3]] },
+  { i: 1, poly: [[6, 0], [9, 0], [9, 3], [6, 3]] },
+];
+const yuZones = [{ name: '湯沸室', faces: [0] }, { name: '事務室', faces: [1] }];
+
+test('流し台：湯沸室の面のそばの双子だけが上がる（相方は裏付けなし）', () => {
+  const out = promoteFixtures({ clusters: [sinkC(1.5, 1.5), sinkC(7.5, 1.5)], verdicts: [unknown(), unknown()], zones: yuZones, faces: yuFaces, fixtures: [] });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].j, 0);
+  assert.equal(out[0].t, 'sink');
+  assert.equal(out[0].category, '流し台');
+});
+
+test('流し台：面が取れていなくても湯沸室の文字が近ければ上がる', () => {
+  const texts = [{ t: '湯沸室', x: 7.5, y: 2.2 }];
+  const out = promoteFixtures({ clusters: [sinkC(1.5, 1.5), sinkC(7.5, 1.5)], verdicts: [unknown(), unknown()], zones: yuZones, faces: yuFaces, fixtures: [], texts });
+  assert.equal(out.length, 2);
+});
+
+test('流し台：双子がいなければ上がらない', () => {
+  const out = promoteFixtures({ clusters: [sinkC(1.5, 1.5)], verdicts: [unknown()], zones: yuZones, faces: yuFaces, fixtures: [] });
+  assert.equal(out.length, 0);
+});
+
+test('流し台：判定が不明でない同型は上がらない', () => {
+  const out = promoteFixtures({ clusters: [sinkC(1.5, 1.5), sinkC(1.5, 2.2)], verdicts: [bowlVerdict(), bowlVerdict()], zones: yuZones, faces: yuFaces, fixtures: [] });
+  assert.equal(out.length, 0);
+});
+
+test('大きな不明クラスタ（洗面化粧台の合体 1316×1684）は上がらない', () => {
+  const big = { b: [0.8, 0.6, 2.116, 2.284], arcShare: 0.36, closed: true };
+  assert.equal(run([big], [unknown()]).length, 0);
+});

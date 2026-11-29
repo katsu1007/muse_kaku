@@ -1847,7 +1847,7 @@ function stepRooms(ctx) {
             const scP = (ssP && ssP.factor > 0) ? ssP.factor : 1;
             const bfP = bareClusterFlags(fu, (p.drawing.src2 && p.drawing.src2.texts) || []);
             const baseP = fu.map((x, j) => (x && x.b) ? classifyCluster(x, mine, null, scP, bfP[j]) : null);
-            const prom = promoteFixtures({ clusters: fu, verdicts: baseP, zones: p.drawing.zones || [], faces: res.plan.faces || [], fixtures: allFixtures });
+            const prom = promoteFixtures({ clusters: fu, verdicts: baseP, zones: p.drawing.zones || [], faces: res.plan.faces || [], fixtures: allFixtures, texts: res.texts || [] });
             if (prom.length) {
               prom.forEach(pm => { fu[pm.j].promoted = true; });
               allFixtures = [...allFixtures, ...prom.map(pm => ({ b: pm.b, t: pm.t, src: 'promote', how: 'promote', promo: { category: pm.category, score: pm.score } }))];
