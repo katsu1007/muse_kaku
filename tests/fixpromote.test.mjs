@@ -165,3 +165,58 @@ test('大きな不明クラスタ（洗面化粧台の合体 1316×1684）は上
   const big = { b: [0.8, 0.6, 2.116, 2.284], arcShare: 0.36, closed: true };
   assert.equal(run([big], [unknown()]).length, 0);
 });
+
+/* ---- sw.66：洗面器（水栓付き壁掛け） ---- */
+/* 女子トイレ（0〜3m の面）と事務所（10〜13m）の2面。三井屋の実測配置：
+ * 洗面器の中心は女子トイレの面から 0.52〜0.64m、事務所までは 8m 以上 */
+const fbFaces = [
+  { i: 0, poly: [[0, 0], [3, 0], [3, 3], [0, 3]] },
+  { i: 1, poly: [[10, 0], [13, 0], [13, 3], [10, 3]] },
+];
+const fbZones = [{ name: '女子トイレ', faces: [0] }, { name: '事務所', faces: [1] }];
+/* 407×500・円弧0.38・閉。中心は面の左 0.6m（面まで 0.6m） */
+const faucetBasin = (cx = -0.6, cy = 1.5) => ({ b: [cx - 0.2035, cy - 0.25, cx + 0.2035, cy + 0.25], arcShare: 0.38, closed: true });
+const faucetVerdict = (extra = {}) => ({ verdict: 'hit', category: '洗面器', score: 0.938, faucet: true, ...extra });
+const runFb = (clusters, verdicts, over = {}) => promoteFixtures({ clusters, verdicts, zones: fbZones, faces: fbFaces, fixtures: [], ...over });
+
+test('水栓付き洗面器（女子トイレの面から0.6m）は counter に上がる', () => {
+  const out = runFb([faucetBasin()], [faucetVerdict()]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].t, 'counter');
+  assert.equal(out[0].category, '洗面器');
+});
+
+test('水栓の印が無い素の確定・洗面器は上がらない（大天 U147 の実測形）', () => {
+  const v = { verdict: 'hit', category: '洗面器', score: 0.953 };
+  assert.equal(runFb([faucetBasin()], [v]).length, 0);
+});
+
+test('水栓付きでも面から0.8m（上限0.7の外）は上がらない', () => {
+  assert.equal(runFb([faucetBasin(-0.8)], [faucetVerdict()]).length, 0);
+});
+
+test('水栓付きでも他の名前付きゾーンの面の方が近ければ上がらない', () => {
+  const near = [
+    { i: 0, poly: [[0, 0], [3, 0], [3, 3], [0, 3]] },
+    { i: 1, poly: [[3.4, 0], [6.4, 0], [6.4, 3], [3.4, 3]] },
+  ];
+  /* 中心 (3.25, 1.5)：女子トイレまで 0.25m、事務所まで 0.15m */
+  const out = promoteFixtures({ clusters: [faucetBasin(3.25)], verdicts: [faucetVerdict()], zones: fbZones, faces: near, fixtures: [] });
+  assert.equal(out.length, 0);
+});
+
+test('トイレ・洗面の名前のゾーンが無い図面では水栓付きでも上がらない', () => {
+  const out = runFb([faucetBasin()], [faucetVerdict()], { zones: [{ name: '事務室', faces: [0] }, { name: '事務所', faces: [1] }] });
+  assert.equal(out.length, 0);
+});
+
+test('水栓の印があっても「類似」に落とされた判定（素の四角ガード）は上げない', () => {
+  const v = faucetVerdict({ verdict: 'near', capped: true, rawVerdict: 'hit' });
+  assert.equal(runFb([faucetBasin()], [v]).length, 0);
+});
+
+test('便所の名前のゾーンでも水栓付き洗面器は上がる（鍵の名前は広げた範囲）', () => {
+  const out = run([faucetBasin(1.5, 1.5)], [faucetVerdict()]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].t, 'counter');
+});

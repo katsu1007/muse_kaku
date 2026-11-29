@@ -48,6 +48,26 @@
 * 文字 0.57〜0.98m。面が取れていない階では文字が裏付けになる）。
 * 裏付けの無い同型1件（執務室の脇・湯沸室の文字まで44m）は上げない。
 *
+* 次の全てを満たす物 → counter（洗面器、水栓付き壁掛け。sw.66）。
+* 1. 素の判定が「確定・洗面器」で、水栓の証拠分岐（js/symdict.js の
+* faucetBasinEvidence）経由であること（verdict.faucet === true）。
+* その印自体が「素の1位が小便器＋短辺380〜440・長辺470〜530＋円弧0.50以下
+* ＋閉＋中心の微小線 coreTiny 40以上（水栓の小円）」を全部満たした証拠。
+* 水栓の印が無い素の洗面器の確定は上げない（実測：大天 U147 が確定・洗面器
+* 0.953 で実在し、印の無い物まで広げると混ざる）。
+* 2. 部屋の鍵（この経路専用）：中心が「便所・湯沸室・トイレ・洗面」を含む
+* 名前のゾーンの面から 0.7m 以内で、他の名前付きゾーンの面より近い。
+* 三井屋のゾーン名は「女子トイレ・男子トイレ」で、sw.59 の鍵（便所・湯沸室）
+* では面が1つも無いため、この経路だけ名前の範囲を広げる。距離の上限も
+* 実測に合わせ 0.7m（U5/U6/U7 の実測は女子トイレの面まで 0.52〜0.64m。
+* 壁掛け洗面器の中心は洗面所側の帯にあり、便所の面の外に出る。
+* 他の名前付きゾーンまでは 8.19m 以上で、「一番近い」の条件が本体）。
+* 全図面の走査で水栓の印が付く判定は三井屋 U5/U6/U7 の3件だけ（sw.66 実測）。
+* 上げない実例：三井屋 U0（洗面カウンター帯 600×2393。判定は収納の確定で
+* 水栓の印が無く、男子トイレまで3.76m・事務所の面の方が近い）、
+* ジェイテクト U0（洗面カウンター帯 1180×2982。判定は不明・coreTiny 0、
+* 名前付きゾーン自体が無い）。
+*
 * 検証の要点（sw.59：2026-11-28、sw.61：2026-11-29、5図面の全クラスタ実測。
 * 詳細は社内記録 correctness/DAITEN_PROMOTION_RESULTS.md と
 * correctness/DAITEN_REST_RESULTS.md）：
@@ -76,6 +96,9 @@ const BASIN_SIZE_MIN = 420, BASIN_SIZE_MAX = 505, BASIN_SIZE_DIFF = 10;
 /* 流し台（読めない双子） */
 const SINK_SHORT = [439, 451], SINK_LONG = [701, 713], SINK_ARC = [0.10, 0.18], SINK_TWIN_TOL = 3;
 const YU_TEXT_MAX = 1.2;
+/* 洗面器（水栓付き壁掛け、sw.66）：この経路専用の部屋の鍵 */
+const FAUCET_ZONE_RE = /便所|湯沸室|トイレ|洗面/;
+const FAUCET_DIST_MAX = 0.7;
 
 const pip = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y)!== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c =!c;} return c;};
 const dSeg = (px, py, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1]; const L = dx * dx + dy * dy; let t = L? ((px - a[0]) * dx + (py - a[1]) * dy) / L: 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));};
@@ -86,6 +109,7 @@ export function promoteFixtures({ clusters = [], verdicts = [], zones = [], face
 const faceZone = new Map();
 for (const z of zones || []) for (const i of (z && z.faces) || []) if (!faceZone.has(i)) faceZone.set(i, z);
 const wetPolys = [], yuPolys = [], toiletPolys = [], otherPolys = [];
+const faucetWetPolys = [], faucetOtherPolys = [];
 (faces || []).forEach((f, fi) => {
 if (!f ||!f.poly || f.poly.length < 3) return;
 const z = faceZone.get(f.i!= null? f.i: fi);
@@ -93,6 +117,8 @@ if (!z ||!z.name) return;
 if (YU_ZONE_RE.test(z.name)) { yuPolys.push(f.poly); wetPolys.push(f.poly);}
 else if (WET_ZONE_RE.test(z.name)) { toiletPolys.push(f.poly); wetPolys.push(f.poly);}
 else otherPolys.push(f.poly);
+if (FAUCET_ZONE_RE.test(z.name)) faucetWetPolys.push(f.poly);
+else faucetOtherPolys.push(f.poly);
 });
 const yuTexts = (texts || []).filter(t => t && YU_ZONE_RE.test(t.t || '') && isFinite(t.x) && isFinite(t.y));
 /* 流し台の形条件（相方探しのために先に全クラスタ分を出す） */
@@ -136,6 +162,14 @@ if (s >= BASIN_SIZE_MIN && l <= BASIN_SIZE_MAX && l - s <= BASIN_SIZE_DIFF) {
 dists();
 if (dWet <= WET_DIST_MAX && dWet < dOther) { out.push({ j, b: x.b, t: 'counter', category: '洗面器', score: v.score}); return;}
 }
+}
+/* 洗面器＝水栓付き壁掛け（sw.66）：水栓の証拠分岐で決着した確定だけを上げる。
+* 部屋の鍵はこの経路専用（トイレ・洗面の名前も対象、距離 0.7m）。 */
+if (v.verdict === 'hit' && v.category === '洗面器' && v.faucet === true) {
+let dW = Infinity, dO = Infinity;
+for (const P of faucetWetPolys) dW = Math.min(dW, dPoly(cx, cy, P));
+for (const P of faucetOtherPolys) dO = Math.min(dO, dPoly(cx, cy, P));
+if (dW <= FAUCET_DIST_MAX && dW < dO) { out.push({ j, b: x.b, t: 'counter', category: '洗面器', score: v.score}); return;}
 }
 /* 流し台＝読めない双子（sw.61） */
 if (sinkShape[j]) {
