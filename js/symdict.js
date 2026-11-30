@@ -3735,11 +3735,337 @@ export const SYM_DICT = [
     }
    }
   ]
+ },
+ {
+  "id": "door-folding",
+  "category": "折戸",
+  "kind": "建具",
+  "capNear": true,
+  "patterns": [
+   {
+    "origin": "rule",
+    "label": "折戸（ジグザグ）",
+    "needs_features": [
+     "arcShare",
+     "medRel",
+     "n"
+    ],
+    "size_range_mm": {
+     "short": [
+      120,
+      450
+     ],
+     "long": [
+      550,
+      1300
+     ]
+    },
+    "aspect_range": [
+     1.4,
+     6
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.35
+     ],
+     "closed_outline": null,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "med_rel": [
+     0.2,
+     0.65
+    ],
+    "seg_min": 4,
+    "notes": "閉じた状態で開口内に描かれるジグザグの折れ線（折れ1枚300〜400mm×2〜4枚。折れの長さが中央値÷長辺 0.2〜0.65 に出る）。円弧は無い。2026-11-30 web収集（DICT_INCORP_DRAFT）より。形だけでは確定できないため capNear（要確認止まり）"
+   }
+  ]
+ },
+ {
+  "id": "door-accordion",
+  "category": "アコーディオンドア",
+  "kind": "建具",
+  "capNear": true,
+  "patterns": [
+   {
+    "origin": "rule",
+    "label": "アコーディオンドア（細かいジグザグ）",
+    "needs_features": [
+     "arcShare",
+     "medRel",
+     "n"
+    ],
+    "size_range_mm": {
+     "short": [
+      100,
+      400
+     ],
+     "long": [
+      950,
+      3800
+     ]
+    },
+    "aspect_range": [
+     3,
+     12
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.3
+     ],
+     "closed_outline": null,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "med_rel": [
+     0.03,
+     0.22
+    ],
+    "seg_min": 10,
+    "notes": "開口全体の細かい連続ジグザグ（ピッチ100〜200mm）。線の本数が多く、中央値の線が短い（med_rel が小さい）のが折戸との境界。2026-11-30 web収集より。capNear（要確認止まり）"
+   }
+  ]
+ },
+ {
+  "id": "door-sliding",
+  "category": "引き戸系",
+  "kind": "建具",
+  "capNear": true,
+  "patterns": [
+   {
+    "origin": "rule",
+    "label": "引き戸系（平行線）",
+    "needs_features": [
+     "arcShare",
+     "medRel"
+    ],
+    "size_range_mm": {
+     "short": [
+      80,
+      350
+     ],
+     "long": [
+      600,
+      2100
+     ]
+    },
+    "aspect_range": [
+     2,
+     10
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.15
+     ],
+     "closed_outline": null,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "med_rel": [
+     0.4,
+     1.05
+    ],
+    "notes": "円弧なし＋平行線のずれ／破線／戸袋の二重線（引違・片引・両引・引込）。窓の平行線と形が近く、種別は文字側の文言（引違・片引など）と併用して決める。2026-11-30 web収集より。capNear（要確認止まり）"
+   }
+  ]
+ },
+ {
+  "id": "shaft-elevator",
+  "category": "エレベーター",
+  "kind": "設備",
+  "capNear": true,
+  "patterns": [
+   {
+    "origin": "rule",
+    "label": "エレベーター（×入り矩形）",
+    "needs_features": [
+     "arcShare",
+     "medRel",
+     "n"
+    ],
+    "size_range_mm": {
+     "short": [
+      1000,
+      2400
+     ],
+     "long": [
+      1200,
+      2800
+     ]
+    },
+    "aspect_range": [
+     1,
+     1.6
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.2
+     ],
+     "closed_outline": true,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "med_rel": [
+     0.85,
+     1.5
+    ],
+    "seg_min": 6,
+    "notes": "矩形＋対角線（×）＋出入口。対角線の長さ（長辺×0.85〜1.5級）が線の中央値に出るのと、対角線2本が集まりの線に加わる（n≧6）のが目印。素の矩形（机など、n＝4・中央値も長辺級になる）とは線の本数で分ける。かご1000〜2100mm級・昇降路1600〜2600mm級（本体の輪郭基準）。吹抜けと同族形のため文字（EV）併用が前提。2026-11-30 web収集より。capNear（要確認止まり）"
+   }
+  ]
+ },
+ {
+  "id": "void-x",
+  "category": "吹抜け",
+  "kind": "その他",
+  "capNear": true,
+  "patterns": [
+   {
+    "origin": "rule",
+    "label": "吹抜け（×入り矩形）",
+    "needs_features": [
+     "arcShare",
+     "medRel",
+     "n"
+    ],
+    "size_range_mm": {
+     "short": [
+      900,
+      2000
+     ],
+     "long": [
+      1200,
+      7200
+     ]
+    },
+    "aspect_range": [
+     1,
+     4
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.2
+     ],
+     "closed_outline": true,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "med_rel": [
+     0.85,
+     1.5
+    ],
+    "seg_min": 6,
+    "notes": "矩形＋対角線2本（×）。対角線が集まりの線に加わる（n≧6）のが素の矩形との境界。エレベーターと同族形で、形だけでは区別できない。文字（吹抜・VOID）併用が前提。2026-11-30 web収集より。capNear（要確認止まり）"
+   }
+  ]
+ },
+ {
+  "id": "slope-arrow",
+  "category": "スロープ",
+  "kind": "その他",
+  "capNear": true,
+  "patterns": [
+   {
+    "origin": "rule",
+    "label": "スロープ（中央矢印）",
+    "needs_features": [
+     "arcShare",
+     "medRel",
+     "n"
+    ],
+    "size_range_mm": {
+     "short": [
+      900,
+      2400
+     ],
+     "long": [
+      1200,
+      7200
+     ]
+    },
+    "aspect_range": [
+     1.3,
+     6
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.25
+     ],
+     "closed_outline": true,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "med_rel": [
+     0.7,
+     1.3
+    ],
+    "seg_min": 7,
+    "notes": "矩形＋中央の長い矢印（矢印の線が長辺に近い長さで中央値に出る）。矢印（軸＋矢じり2線＝3本）が集まりの線に加わる（n≧7）のが素の矩形・机との境界。勾配の分数文字（1/12 等）が補助。2026-11-30 web収集より。capNear（要確認止まり）。実測の注意：n＝6 の帯は sample2 の席数表の帯（1200×6965）を拾ったため、矢印の幾何（4＋3本）を根拠に seg_min を 7 にした"
+   }
+  ]
+ },
+ {
+  "id": "fire-shutter",
+  "category": "防火シャッター",
+  "kind": "建具",
+  "capNear": true,
+  "patterns": [
+   {
+    "origin": "rule",
+    "label": "防火シャッター（鎖線＋SS）",
+    "needs_features": [
+     "arcShare",
+     "medRel"
+    ],
+    "size_range_mm": {
+     "short": [
+      60,
+      250
+     ],
+     "long": [
+      1200,
+      3600
+     ]
+    },
+    "aspect_range": [
+     4.5,
+     40
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.1
+     ],
+     "closed_outline": null,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "med_rel": [
+     0.8,
+     1.2
+    ],
+    "notes": "本体は一点鎖線・二点鎖線＋SS記号だが、現在の特徴量には線種が無いため、この署名は線種が特徴量に入った時のための置き場。現行の検出経路（クラスタは短辺280mm未満を拾わない）ではほぼ発火しない。文字側の SS（建具略号）が現行の手がかり。2026-11-30 web収集より。capNear（要確認止まり）"
+   }
+  ]
  }
 ];
 
-/* 特徴 f: { short, long, arcShare, closed, innerClosed, dividers }
- *  short/long は外形の短辺・長辺（mm）。dividers は内部の分割線の本数（数えられない時は null）。 */
+/* 特徴 f: { short, long, arcShare, closed, innerClosed, dividers, medRel, n }
+ *  short/long は外形の短辺・長辺（mm）。dividers は内部の分割線の本数（数えられない時は null）。
+ *  medRel は線の長さの中央値÷長辺、n は線の本数（どちらもクラスタ経由でのみ分かる特徴）。 */
 function gateRange(v, range) { return v == null || range == null || (v >= range[0] && v <= range[1]); }
 
 export function scorePattern(p, f) {
@@ -3765,6 +4091,12 @@ export function scorePattern(p, f) {
   if (pr.closed_outline != null && f.closed != null && f.closed !== pr.closed_outline) return null;
   if (pr.inner_closed != null && f.innerClosed != null && f.innerClosed !== pr.inner_closed) return null;
   if (pr.divider_min != null && f.dividers != null && f.dividers < pr.divider_min) return null;
+  /* 建具・空間の署名（2026-11-30追加）：線の長さの中央値の比 med_rel と、線の本数の下限 seg_min。
+   * どちらもクラスタ経由でしか分からない特徴で、使うパターンは needs_features で必須に
+   * している（特徴が無い入力は needs_features の時点で外れる）。既存パターンは両方とも
+   * 未設定なので従来と完全に同じ動きになる */
+  if (!gateRange(f.medRel, p.med_rel)) return null;
+  if (p.seg_min != null && f.n != null && f.n < p.seg_min) return null;
   const cs = (v, r) => 1 - Math.min(1, Math.abs(v - (r[0] + r[1]) / 2) / ((r[1] - r[0]) / 2 + 1));
   return 0.90 + 0.10 * (cs(f.short, sr.short) + cs(f.long, sr.long)) / 2;
 }
@@ -4253,7 +4585,7 @@ export function classifyCluster(f, userDict = [], ctx = null, scale = 1, guard =
     if (matchUserSym(u, eShort, eLong, f))
       return { verdict: "hit", category: u.name, score: 1, short, long, mine: true };
   }
-  const r = classifySymbol({ short, long, arcShare: f.arcShare != null ? f.arcShare : null, closed: f.closed != null ? f.closed : null, innerClosed: null, dividers: f.dividers != null ? f.dividers : null }, sc);
+  const r = classifySymbol({ short, long, arcShare: f.arcShare != null ? f.arcShare : null, closed: f.closed != null ? f.closed : null, innerClosed: null, dividers: f.dividers != null ? f.dividers : null, medRel: f.medRel != null ? f.medRel : null, n: f.n != null ? f.n : null }, sc);
   /* 水栓の証拠分岐：素の1位が小便器の時だけ、水栓の形の証拠で洗面器に決着させる */
   if (r.category === '小便器' && r.result !== '不明') {
     const fb = faucetBasinEvidence({ short, long, arcShare: f.arcShare, closed: f.closed, dividers: f.dividers, coreTiny: f.coreTiny }, sc);
@@ -4457,7 +4789,7 @@ export function classifySymbol(f, scale = 1, opts = null) {
     const s = scorePattern(p, ff);
     if (s == null) continue;
     const cur = byCat.get(e.category);
-    if (!cur || s > cur.score) byCat.set(e.category, { score: s, category: e.category, kind: e.kind, label: p.label || p.origin });
+    if (!cur || s > cur.score) byCat.set(e.category, { score: s, category: e.category, kind: e.kind, label: p.label || p.origin, capNear: e.capNear === true });
   }
   if (opts && opts.exclude) for (const c of opts.exclude) byCat.delete(c);
   const hits = [...byCat.values()];
@@ -4472,6 +4804,9 @@ export function classifySymbol(f, scale = 1, opts = null) {
    * sizeVeto が付いた類似は、文脈判定（promoteChair）でも確定に上げない */
   const veto = sizeVetoReason(hits[0].category, ff);
   if (veto) return { result: "要確認", score: hits[0].score, category: hits[0].category, label: hits[0].label, sizeVeto: veto, ...extra };
+  /* 要確認止まりのカテゴリ（capNear、2026-11-30）：建具・空間のように形だけでは確定
+   * できないカテゴリは、スコアが十分でも確定にしない（sizeVeto と同じ落とし方） */
+  if (hits[0].capNear) return { result: "要確認", score: hits[0].score, category: hits[0].category, label: hits[0].label, capNear: true, ...extra };
   if (hits.length > 1 && hits[0].category !== hits[1].category && hits[0].score - hits[1].score < 0.05)
     return { result: "要確認", score: hits[0].score, category: hits[0].category, label: hits[0].label, ...extra };
   return { result: hits[0].category, score: hits[0].score, category: hits[0].category, label: hits[0].label, ...extra };

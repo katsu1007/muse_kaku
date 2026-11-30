@@ -7,7 +7,7 @@
  * 寸法の数字どうしはつながない（寸法線の上の別々の数字なので、つなぐと意味のない数字になる）。
  * 入力の文字は {t, x, y}（m）。今の読み取りからは文字の大きさ・向きが来ないので、並びの間隔だけで判断する */
 import { ROOMISH_RE } from './frame.js';
-import { roomNameEn, itemLabelEn } from '../textdict.js';
+import { roomNameEn, itemLabelEn, fittingLabelJa } from '../textdict.js';
 
 const TITLE_RE = /工事名|図面名|図\s*番|縮\s*尺|SCALE|DATE|承\s*認|設\s*計|製\s*図|検\s*図|作\s*成|TITLE/i;
 /* 「金型作成室」「設計室」のように、表題欄の役職の言葉（作成・設計・製図・検図）を含んでいても
@@ -44,6 +44,10 @@ export function classify(t) {
   if (n.length <= 16 && ROOMISH_RE.test(n)) return 'room';
   /* 文の辞書（英語の部屋名）：全体一致（＋末尾の数字1つまで）でだけ拾う */
   if (roomNameEn(n)) return 'room';
+  /* 文の辞書（建具・シャフト・設備のラベル、kind 'fitting'）：全体一致でだけ拾う。
+   * 部屋・器具の判定より後に置くので、既存の分類を奪うことはない（従来 'other' だった
+   * 文字の一部が 'fitting' になるだけ）。EV・PS 等は部屋の種にしないための区分 */
+  if (fittingLabelJa(n)) return 'fitting';
   return 'other';
 }
 

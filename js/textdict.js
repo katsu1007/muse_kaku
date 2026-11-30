@@ -12,6 +12,8 @@
  *          'item'  器具・設備のラベル（平面の器具そばの文字、機器表の行名）
  *          'sheet' 図の種類（平面図／立面図／断面図…。図の分け・種別判定用）
  *          'note'  注記（仕上げ・天井高など。部屋名にしない物）
+ *          'fitting' 建具・シャフト・設備のラベル（2026-11-30 新設。部屋の種にしない：
+ *                    PS・EV のような略号が部屋名としてゾーンを増やさないため）
  *  - 照合は2方式：
  *    terms    単語リスト。英語は「単語境界」で照合する（部分文字列で拾わない）。
  *             部屋名は原則「文字全体がその単語（列）＋末尾の数字まで」で一致した時だけ
@@ -86,6 +88,35 @@ export const TEXT_DICT = [
   { dict: 'text', kind: 'sheet', lang: 'en', canonical: '平面図', terms: ['PLAN', 'FLOOR PLAN'], notes: '' },
   { dict: 'text', kind: 'sheet', lang: 'en', canonical: '天井伏図', terms: ['RCP', 'REFLECTED CEILING PLAN'], notes: '' },
   { dict: 'text', kind: 'sheet', lang: 'en', canonical: '詳細図', terms: ['DETAIL'], notes: '' },
+
+  /* ---------- 建具・防火・空間ラベル（2026-11-30 web収集より。出典：国交省「建築工事設計図書作成基準」別表ほか） ----------
+   * 照合は matchJaTerms の全体一致が基本（部分文字列では拾わない）。
+   * 1文字だけの語（特・防・不・H・P）は単独では照合しない（同じゾーン内の扉候補と
+   * 組み合わせる将来の文脈判定の材料として語だけ残す。村中さんの単漢字ルール）。 */
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: '防火設備', terms: ['防火戸', '特定防火設備', '防火設備', '不燃戸', '常時閉鎖式', '随時閉鎖式', '常閉', '甲種防火戸', '乙種防火戸'],
+    notes: '防火戸の形は通常ドアと同一のため、文字側だけが手がかり。特／防の1文字は別エントリで扱い、同じゾーン内の扉候補と組み合わせた時のみ使う（1文字だけの照合はしない）。甲種・乙種は2000年法改正前の旧称で既存建物の図面・特記に残る' },
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: '防火種別（建具符号の添字）', terms: ['特', '防', '不', '[特]', '(防)', '[防]', '(特)'],
+    notes: '建具符号の円の右上に添える防火種別。特＝特定防火設備、防＝防火設備。[]＝常時閉鎖式、()＝随時閉鎖式。遮煙ありは末尾「2」。単独の1文字では拾わず、建具符号の円＋略号とセットでのみ使う。凡例との照合が前提' },
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: '建具略号', terms: ['WD', 'SD', 'LD', 'SSD', 'AD', 'PD', 'WW', 'SW', 'SSW', 'AW', 'PW', 'SS', 'LS', 'OHD', 'H', 'P', 'WG', 'SG', 'AG'],
+    notes: '建具符号の円の下段の略号。SS＝防火シャッター。AD は「アルミ製戸」と他義に使われる例があり多義のため、凡例との照合が前提。全体一致でのみ照合し、部分文字列では拾わない。1文字（H・P）は単独照合しない' },
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: '建具金物', terms: ['DC', 'FH', 'HC', 'LH', 'PH'],
+    notes: 'DC＝ドアクローザー（常時閉鎖式防火戸は自閉装置付きが前提）、FH＝フロアヒンジ、HC＝ヒンジクローザー。防火戸の傍記として補助' },
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: 'FIX窓', terms: ['FIX', 'はめ殺し', 'はめごろし', 'はめころし'],
+    notes: '形は「特徴の不在」のみで平面では他窓と区別できないため、文字側が本体。FIX は全体一致でのみ' },
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: 'すべり出し窓', terms: ['縦滑出', 'タテスベリ', '横滑出', 'ヨコスベリ', 'すべり出し'],
+    notes: '平面では他窓と同形。文字側が本体（詳細図の点線三角は補助）' },
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: 'シャフト', terms: ['PS', 'DS', 'EPS', 'DW'],
+    notes: 'PS＝パイプスペース、DS＝ダクトスペース、EPS＝電気配線室、DW＝小荷物専用昇降機。room にはしない（小矩形のラベル止まり）。PS は EPS の部分文字列になるため全体一致が必須' },
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: 'メーターボックス', terms: ['MB', 'メーターボックス'],
+    notes: '玄関脇の薄い箱＋MB の文字。室名略号の一種として' },
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: '引戸・折戸の文言', terms: ['引違', '引違い', '片引', '片引き', '両引', '両引き', '引込', '戸袋', '折戸', '折りたたみ', 'アコーディオン', '両開', '両開き', '観音開き', '親子'],
+    notes: '形（円弧なし＋平行線／ジグザグ）と併用して種別を決める。文言だけでは確定にしない' },
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: 'エレベーター', terms: ['EV', 'ELV', 'エレベーター'],
+    notes: '村中さんの決め（2026-11-30）：EVは部屋にせずラベル止まり。ドラフト案の kind room から fitting に変更して組み込み。英語の ELEVATOR / LIFT は既存どおり room のまま' },
+  { dict: 'text', kind: 'note', lang: 'ja', canonical: '吹抜け', terms: ['吹抜', '吹抜け', '上部吹抜け', 'VOID'],
+    notes: '部屋にしない。「床として数えない範囲」の手がかり。形（×入り矩形）は EV・点検口と同族のため文字併用が前提' },
+  { dict: 'text', kind: 'fitting', lang: 'ja', canonical: 'スロープ', terms: ['スロープ'],
+    notes: '勾配の分数表記（1/12 等）が補助。部屋にしない' },
 ];
 
 /* 英語の単語境界照合：正規化（全角→半角・大文字化）した文字を単語に割り、
@@ -154,4 +185,28 @@ export function itemLabelEn(text) {
 }
 export function sheetKindEn(text) {
   return matchEnTerms(text, TEXT_DICT.filter(e => e.kind === 'sheet' && e.lang === 'en'));
+}
+
+/* 日本語ラベルの全体一致照合（建具・防火・空間ラベル用。英語の matchEnTerms と対）。
+ * 正規化は NFKC（全角英字・括弧→半角）＋空白圧縮＋英字大文字化。
+ * 全体一致のみ：PS が EPS の部分文字列として当たるような拾い方はしない。
+ * 1文字だけの語（特・防・不・H・P）は単独では照合しない（誤爆源になるため。
+ * 文脈と組み合わせる将来の判定の材料として辞書には残してある）。 */
+const normJaLabel = s => String(s || '').normalize('NFKC').replace(/\s+/g, ' ').trim().toUpperCase();
+export function matchJaTerms(text, entries) {
+  const n = normJaLabel(text);
+  if (!n) return null;
+  for (const e of entries || []) {
+    for (const term of e.terms || []) {
+      if ([...term].length <= 1) continue;
+      if (normJaLabel(term) === n) return e;
+    }
+  }
+  return null;
+}
+export function fittingLabelJa(text) {
+  return matchJaTerms(text, TEXT_DICT.filter(e => e.kind === 'fitting' && e.lang === 'ja'));
+}
+export function noteLabelJa(text) {
+  return matchJaTerms(text, TEXT_DICT.filter(e => e.kind === 'note' && e.lang === 'ja'));
 }
