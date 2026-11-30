@@ -703,6 +703,9 @@ function scaleBlock(d) {
     line = `<div class="small" style="margin-top:6px">換算係数 <b style="color:var(--bad)">×${fmtFactor(sc.coef)}（未検証）</b></div><div class="small muted" style="margin-top:2px">${esc(sc.why)}。係数 1（実寸どおり）とみなしています。違う時は、下の要確認リストから直してください</div>`;
   } else if (sc.state === 'manual') {
     line = `<div class="small" style="margin-top:6px">換算係数 <b>×${fmtFactor(sc.coef)}</b> <span class="pill">手入力</span></div><div class="small muted" style="margin-top:2px">シンボルの大きさの判定と、区画から作る部屋の広さ・周りに使います${sc.autoCoef !== null ? `。自動の値は ×${fmtFactor(sc.autoCoef)} でした` : ''}</div>`;
+  } else if (sc.state === 'unitest') {
+    const ue = sc.unitEst || {};
+    line = `<div class="small" style="margin-top:6px">単位を推定で補正しました（${esc(ue.from || '?')} → ${esc(ue.to || '?')}・×${fmtFactor(ue.coef || 1)}） <span class="pill">根拠${sc.n}件</span></div><div class="small muted" style="margin-top:2px">書いてある単位のままでは現実の大きさにならなかったため、ドア・窓・円・寸法の大きさから単位を推し量って読み直しました。違う時は、下の要確認リストから換算係数を決めてください</div>`;
   } else if (sc.state === 'verified' && sc.source === 'symbols') {
     line = `<div class="small muted" style="margin-top:6px">便器の大きさから縮尺を確認済み（${sc.n}件で照合）</div>`;
   }
@@ -720,10 +723,12 @@ function scaleBlock(d) {
  * 値そのものはタップできない決めはそのまま：入口はこのボタンだけ） */
 function scaleRowHtml(d) {
   const sc = scaleCheck(d);
-  if (!(sc.state === 'unverified' || sc.state === 'mismatch' || sc.state === 'manual')) return '';
+  if (!(sc.state === 'unverified' || sc.state === 'mismatch' || sc.state === 'manual' || sc.state === 'unitest')) return '';
+  const ue = sc.unitEst || {};
   const val = sc.state === 'manual' ? `<b>×${fmtFactor(sc.coef)}</b><span class="pill">手入力</span>`
+    : sc.state === 'unitest' ? `<b>単位を推定で補正しました</b>`
     : `<b style="color:var(--bad)">×${fmtFactor(sc.coef)}${sc.state === 'mismatch' ? '（寸法との比率）' : '（未検証）'}</b>`;
-  const why = sc.state === 'mismatch' ? '寸法と図形の比率が 1 から 1% を超えてずれています' : sc.state === 'manual' ? '手入力で決めた係数です。確かめる・自動に戻す時はタップ' : esc(sc.why);
+  const why = sc.state === 'mismatch' ? '寸法と図形の比率が 1 から 1% を超えてずれています' : sc.state === 'manual' ? '手入力で決めた係数です。確かめる・自動に戻す時はタップ' : sc.state === 'unitest' ? `根拠${sc.n}件で ${esc(ue.from || '?')} → ${esc(ue.to || '?')} と推定（×${fmtFactor(ue.coef || 1)}）。確かめる・自分で決める時はタップ` : esc(sc.why);
   return `<button class="btn sm" data-scalecheck="1" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>縮尺・換算係数</span>${val}<span class="muted" style="flex:1">${why}</span></button>`;
 }
 /* 確認リストの図面の行：場所が決められなかった垂れ壁の注記 */
@@ -909,7 +914,7 @@ function openZoneEditor(zone, onDone) {
 function openScaleEditor(p, onDone) {
   const d = p.drawing, sc = scaleCheck(d);
   const autoTxt = sc.autoCoef === null ? '自動では決められていません（証拠が足りません）'
-    : `×${fmtFactor(sc.autoCoef)}（${sc.autoSource === 'dims' ? `寸法${sc.n}件で照合` : sc.autoSource === 'symbols' ? `便器${sc.n}件の大きさから推定` : '自動'}）`;
+    : `×${fmtFactor(sc.autoCoef)}（${sc.autoSource === 'dims' ? `寸法${sc.n}件で照合` : sc.autoSource === 'symbols' ? `便器${sc.n}件の大きさから推定` : sc.autoSource === 'unitest' ? `単位の推定で補正済み・根拠${sc.n}件` : '自動'}）`;
   const m = modal({ title: '換算係数を決める', body: `
     <p class="small muted" style="margin-top:0">図面で測った長さに、この係数を掛けると実寸になります（面積は係数の2乗で直ります）。決めた係数は、シンボルの大きさの判定と、これから区画から作る部屋の広さ・周りに使います。すでに作った部屋と、図面の線そのものは変えません。</p>
     <div class="small" style="margin-bottom:8px">今の値：<b>×${fmtFactor(sc.coef)}</b>${sc.state === 'manual' ? ' <span class="pill">手入力</span>' : sc.state === 'unverified' ? ' <span style="color:var(--bad)">（未検証）</span>' : ''}<br>自動の値：${autoTxt}</div>
@@ -1779,9 +1784,11 @@ function stepRooms(ctx) {
           const img = !cad && files.find(f => /\.(pdf|png|jpe?g|heic|webp|gif)$/i.test(f.name) || /^image\/|pdf/.test(f.type));
           if (img && await ask('区画が見つかりませんでした', 'この図を下に敷いて、部屋の角をなぞって拾いますか？（写真・スキャンのPDFは、なぞって拾えます）', { ok: 'なぞって拾う' })) { openSk(img); return; }
           toast(msg, { bad: true }); return; }
-        /* DXF の寸法はエンジンが拾わないので、同じファイルから別に抜いて覚える（表示だけ。区画・器具・見積には使わない）。JWW は寸法が線と文字で出るので空のまま */
+        /* DXF の寸法はエンジンが拾わないので、同じファイルから別に抜いて覚える（表示だけ。区画・器具・見積には使わない）。JWW は寸法が線と文字で出るので空のまま。
+         * 単位の推定で読み直した図面（unitEst）では、寸法も同じ補正を掛けて実寸にそろえる */
+        const unitEst = (res.plan && res.plan.unitEst) || null;
         let dims = [];
-        if (cad && /\.dxf$/i.test(cad.name)) { try { dims = extractDxfDims(await cad.arrayBuffer()); } catch (e2) { console.warn('寸法の読み取りに失敗', e2); } }
+        if (cad && /\.dxf$/i.test(cad.name)) { try { dims = extractDxfDims(await cad.arrayBuffer(), unitEst ? { unitCoef: unitEst.coef } : undefined); } catch (e2) { console.warn('寸法の読み取りに失敗', e2); } }
         /* 寸法の答え合わせ（寸法の値と図形の距離の比率）。これも表示だけ：縮尺を自動で直すことはしない */
         let dimCheck = null;
         if (dims.length) { try { dimCheck = checkDimensions(dims); } catch (e2) { console.warn('寸法の答え合わせに失敗', e2); } }
@@ -1794,13 +1801,13 @@ function stepRooms(ctx) {
         const prevFx = prevReview ? (p.drawing.fixtures || []) : null;
         let prevFurnV = [];
         if (prevReview) { try { prevFurnV = symList(p.drawing).filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category)).map(s => ({ j: s.k - 10000, b: s.b, category: s.category })); } catch (e2) { prevFurnV = []; } }
-        p.drawing = { fileName: (cad ? [cad] : files).map(f => f.name).join('、'), at: Date.now(), plan: res.plan, fixtures: cad ? res.fixtures : null, open: cad ? res.open : null, doors: cad ? (res.doorList || []) : [], fixG: cad ? res.fixG : '', fixGd: cad ? res.fixGd : '', dims, dimCheck };
+        p.drawing = { fileName: (cad ? [cad] : files).map(f => f.name).join('、'), at: Date.now(), plan: res.plan, fixtures: cad ? res.fixtures : null, open: cad ? res.open : null, doors: cad ? (res.doorList || []) : [], doorPairs: cad ? (res.doorPairs || []) : [], fixG: cad ? res.fixG : '', fixGd: cad ? res.fixGd : '', dims, dimCheck, unitEst };
         if (prevScaleUser !== null) p.drawing.scaleUser = prevScaleUser;
         /* 開口の検出（第2段・js/openings.js）：openScan が拾えない「壁の線の上に重ねて描いた開口」を
          * 線の形から探す。両側に区画がある内壁の重ね開口だけ drawing.open へ足し（扉の無い開口として
          * 従来どおり引く）、窓・羽根線だけのドアなど証拠の弱い物は引かずに候補として覚える
          * （確認リストに出す）。垂れ壁の結び付け（この後の段）は、足した開口も対象にする */
-        if (cad) { try { const od = detectOpenings({ segs: res.plan.segs || [], faces: res.plan.faces || [], open: res.open || {}, doors: res.doorList || [] });
+        if (cad) { try { const od = detectOpenings({ segs: res.plan.segs || [], faces: res.plan.faces || [], open: res.open || {}, doors: res.doorList || [], pairs: res.doorPairs || [] });
           if (Object.keys(od.runs).length) { const merged = {}; Object.entries(res.open || {}).forEach(([k, rs]) => { merged[k] = [...rs]; });
             Object.entries(od.runs).forEach(([k, rs]) => { merged[k] = [...(merged[k] || []), ...rs]; }); p.drawing.open = merged; }
           if (od.candidates.length) p.drawing.openCand = od.candidates;

@@ -18,9 +18,11 @@
  * 誤検出がそのまま見積を壊すので、再現率より精度を優先する（迷ったら候補に落とす）。
  *
  * 入力：{ segs: [[x1,y1,x2,y2]...]（m・図面座標）, faces: [{i, poly}], open: openScan の結果,
- *         doors: [{c:[x,y], m:[x,y], r}]（読み取りが見つけたドア円弧） }
+ *         doors: [{c:[x,y], m:[x,y], r}]（読み取りが見つけたドア円弧）,
+ *         pairs: [{kind, w, big:{c,r}, small:{c,r}}]（js/doorpair.js のペア。任意） }
  * 出力：{ runs: { [faceIdx]: [{ty, len, a, b, n, src:'open2', ev}] },
  *         candidates: [{ kind:'window'|'door'|'gap'|'overlay', len, a, b, cx, cy, ev, why }] } */
+import { pairSpanCoverage } from './doorpair.js';
 
 const TAU = Math.PI * 2;
 const dPt = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
@@ -98,7 +100,7 @@ function coverInfo(merged, lo, hi) {
 /* 検出区間どうしの重なり（同じ直線の上でのみ意味があるので、呼び出し側で直線をそろえる） */
 const spanOverlap = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 
-export function detectOpenings({ segs = [], faces = [], open = {}, doors = [] } = {}) {
+export function detectOpenings({ segs = [], faces = [], open = {}, doors = [], pairs = [] } = {}) {
   const idx = segIndex(segs);
   const runs = {};
   const candidates = [];
@@ -376,8 +378,34 @@ export function detectOpenings({ segs = [], faces = [], open = {}, doors = [] } 
     t = Math.max(0, Math.min(1, t));
     return Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
   };
+  const pairUsed = new Set();
   for (const d of doors || []) {
-    if (!d || !d.c || !(d.r >= 0.45 && d.r <= 1.25)) continue;
+    if (!d || !d.c) continue;
+    /* ペア（親子・両開き）の扉は、単体ではなくペア全幅で扱う：全幅が既に
+     * ドアランで引かれていれば何も出さず、引かれていなければ全幅の候補を1件出す */
+    const P = (pairs || []).find(p => p && p.big && p.small && (dPt(d.c, p.big.c) < 0.05 || dPt(d.c, p.small.c) < 0.05));
+    if (P) {
+      if (!pairUsed.has(P)) {
+        pairUsed.add(P);
+        if (pairSpanCoverage(open || {}, P) < P.w - 0.12) {
+          const mid = [(P.big.c[0] + P.small.c[0]) / 2, (P.big.c[1] + P.small.c[1]) / 2];
+          const ax = [P.small.c[0] - P.big.c[0], P.small.c[1] - P.big.c[1]];
+          const al = Math.hypot(ax[0], ax[1]);
+          if (al > 0) {
+            const au = [ax[0] / al, ax[1] / al];
+            const near = idx.near(mid[0] - 0.3, mid[1] - 0.3, mid[0] + 0.3, mid[1] + 0.3)
+              .filter(t => Math.abs(t.ux * au[0] + t.uy * au[1]) > 0.98 && proj(t, mid).d < 0.3)
+              .sort((x, y) => proj(x, mid).d - proj(y, mid).d)[0];
+            if (near) {
+              const pr = p => { const t = proj(near, p).t; return [near.a[0] + near.ux * t, near.a[1] + near.uy * t]; };
+              pushCand('door', pr(P.big.c), pr(P.small.c), P.w, 'arc-pair', P.kind === 'oyako' ? '親子ドアの円弧のペアがありますが、開口として数えられていません' : '両開きドアの円弧のペアがありますが、開口として数えられていません');
+            }
+          }
+        }
+      }
+      continue;
+    }
+    if (!(d.r >= 0.45 && d.r <= 1.25)) continue;
     const covered = existRuns.some(r => r.ty === 'd' && dPtSeg(d.c, r.a, r.b) < 0.30);
     if (covered) continue;
     /* 中心に一番近い壁の線に沿って、半径ぶんを区間とする */

@@ -1093,7 +1093,7 @@ function dxfRead(str){
     if(cur){cur.g.push([+c,v]);if(cur.type==="BLOCK"&&c==="2")cur.name=v.trim();if(cur.type==="BLOCK"&&c==="10")cur.bx=+v;if(cur.type==="BLOCK"&&c==="20")cur.by=+v}}
   close();
   /* 2) 記録から図形を作る（変換 m = [a,b,c,d,e,f] : x'=a x + c y + e, y'=b x + d y + f） */
-  const segs=[],arcs=[],texts=[];
+  const segs=[],arcs=[],texts=[],circs=[];
   const num=(g,k,d)=>{for(const [c,v] of g)if(c===k)return parseFloat(v);return d};
   const str1=(g,k,d)=>{for(const [c,v] of g)if(c===k)return v;return d};
   const P=(m,x,y)=>[m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5]];
@@ -1102,7 +1102,7 @@ function dxfRead(str){
   const seg=(ly,col,lw,a,b,ai)=>{if(segs.length<SEGMAX)segs.push(ai==null?[ly,a[0],a[1],b[0],b[1],col,lw]:[ly,a[0],a[1],b[0],b[1],col,lw,ai])};
   const arcPts=(m,ly,col,lw,cx,cy,r,a0,a1,isArc)=>{  /* 角度は度。a1<a0 なら1周足す */
     let s0=a0*Math.PI/180,s1=a1*Math.PI/180;if(s1<=s0)s1+=2*Math.PI;
-    let ai=null;if(isArc){const sx=Math.hypot(m[0],m[1]),c0=P(m,cx,cy);ai=arcs.length;arcs.push({cx:c0[0],cy:c0[1],r:r*sx,sweep:(s1-s0)*180/Math.PI,layer:ly})}
+    let ai=null;{const sx=Math.hypot(m[0],m[1]),c0=P(m,cx,cy);if(isArc){ai=arcs.length;arcs.push({cx:c0[0],cy:c0[1],r:r*sx,sweep:(s1-s0)*180/Math.PI,layer:ly})}else circs.push({cx:c0[0],cy:c0[1],r:r*sx,layer:ly})}
     const n=Math.max(isArc?4:24,Math.ceil((s1-s0)/(Math.PI/18)));let p=null;
     for(let k=0;k<=n;k++){const a=s0+(s1-s0)*k/n;const q=P(m,cx+r*Math.cos(a),cy+r*Math.sin(a));if(p)seg(ly,col,lw,p,q,ai);p=q}};
   const edge=(m,ly,col,lw,a,b,bu)=>{
@@ -1186,10 +1186,10 @@ function dxfRead(str){
       }}};
   walk(top,[1,0,0,1,0,0],"",0);
   /* 非表示・フリーズのレイヤがあれば、外して読み直す。外すと線が半分より少なくなる時は、作業の途中で隠しただけと見て全部使う */
-  if(Object.keys(off).length){const nAll=segs.length,keep=[segs.slice(),arcs.slice(),texts.slice()];
-    const keepQ=quads.slice(),keepH=hq.slice(),keepC=cvs.slice();segs.length=0;arcs.length=0;texts.length=0;quads.length=0;hq.length=0;cvs.length=0;hideOn=true;hiddenN=0;walk(top,[1,0,0,1,0,0],"",0);
+  if(Object.keys(off).length){const nAll=segs.length,keep=[segs.slice(),arcs.slice(),texts.slice(),circs.slice()];
+    const keepQ=quads.slice(),keepH=hq.slice(),keepC=cvs.slice();segs.length=0;arcs.length=0;texts.length=0;circs.length=0;quads.length=0;hq.length=0;cvs.length=0;hideOn=true;hiddenN=0;walk(top,[1,0,0,1,0,0],"",0);
     if(!hiddenN||segs.length<nAll*0.5){quads.length=0;keepQ.forEach(x=>quads.push(x));hq.length=0;keepH.forEach(x=>hq.push(x));cvs.length=0;keepC.forEach(x=>cvs.push(x))}
-    if(!hiddenN||segs.length<nAll*0.5){segs.length=0;arcs.length=0;texts.length=0;keep[0].forEach(x=>segs.push(x));keep[1].forEach(x=>arcs.push(x));keep[2].forEach(x=>texts.push(x));hiddenN=0}}
+    if(!hiddenN||segs.length<nAll*0.5){segs.length=0;arcs.length=0;texts.length=0;circs.length=0;keep[0].forEach(x=>segs.push(x));keep[1].forEach(x=>arcs.push(x));keep[2].forEach(x=>texts.push(x));keep[3].forEach(x=>circs.push(x));hiddenN=0}}
   if(quads.length)solidEdges(quads,(Q,a,b)=>seg(Q.ly,Q.col,Q.lw,a,b));
   /* 塗りハッチの辺：となりの塗りと同じ辺（2回出る辺）は塗りの中の線なので外す */
   if(hq.length){let ext=0;hq.forEach(h=>{ext=Math.max(ext,Math.abs(h.a[0]),Math.abs(h.a[1]),Math.abs(h.b[0]),Math.abs(h.b[1]))});const tol=Math.max(ext*1e-7,1e-9),rd=v=>Math.round(v/tol);const HE=new Map();
@@ -1202,10 +1202,10 @@ function dxfRead(str){
     cvs.forEach(c=>{let a=Infinity,b=Infinity,d=-Infinity,f=-Infinity;c.pl.forEach(p=>{a=Math.min(a,p[0]);b=Math.min(b,p[1]);d=Math.max(d,p[0]);f=Math.max(f,p[1])});
       if(Math.max(d-a,f-b)*mmF<2000)return;for(let k=1;k<c.pl.length;k++)seg(c.ly,c.col,c.lw,c.pl[k-1],c.pl[k])})}
   /* 単位がインチ（1）・フィート（2）の図面は mm に直しておく（後の処理は mm・cm・m だけを見る） */
-  {const uf=insunits===1?25.4:insunits===2?304.8:0;if(uf){segs.forEach(s=>{s[1]*=uf;s[2]*=uf;s[3]*=uf;s[4]*=uf});arcs.forEach(a=>{a.cx*=uf;a.cy*=uf;a.r*=uf});texts.forEach(t=>{t.x*=uf;t.y*=uf});insunits=4}}
-  const r={segs,arcs,texts,insunits,hidden:hiddenN};dxfRead._s=str;dxfRead._r=r;return r;
+  {const uf=insunits===1?25.4:insunits===2?304.8:0;if(uf){segs.forEach(s=>{s[1]*=uf;s[2]*=uf;s[3]*=uf;s[4]*=uf});arcs.forEach(a=>{a.cx*=uf;a.cy*=uf;a.r*=uf});circs.forEach(c=>{c.cx*=uf;c.cy*=uf;c.r*=uf});texts.forEach(t=>{t.x*=uf;t.y*=uf});insunits=4}}
+  const r={segs,arcs,texts,circs,insunits,hidden:hiddenN};dxfRead._s=str;dxfRead._r=r;return r;
 }
-function dxfGeom(str){const r=dxfRead(str);return {segs:r.segs,insunits:r.insunits,arcs:r.arcs}}
+function dxfGeom(str){const r=dxfRead(str);return {segs:r.segs,insunits:r.insunits,arcs:r.arcs,circs:r.circs}}
 function layerFaces(segs){
   if(!segs.length)return {faces:[],area:0,form:0,skipped:false};
   if(segs.length>8000)return {faces:[],area:0,form:0,skipped:true};
@@ -1504,7 +1504,7 @@ let RG=null;
 const ACI={1:"赤",2:"黄",3:"緑",4:"水色",5:"青",6:"紫",7:"黒・白",8:"灰",9:"薄灰"};
 const SCALES=[1,10,20,25,30,50,60,100,150,200,250,300,500];
 const gkey=s=>s[0]+"|"+(s[5]??"")+"|"+(s[6]??"");
-function rgUnitF(){return RG.unit==="m"?1:RG.unit==="cm"?0.01:0.001}
+function rgUnitF(){return RG.unit==="m"?1:RG.unit==="cm"?0.01:RG.unit==="dm"?0.1:0.001}
 function rgM(){return rgUnitF()*(+RG.scale||1)}
 /* 新しい読み取り（試し）用：壁らしくない1本線（机・椅子・テーブル・器具・吹き抜けの×など）を探す（kaku_generation で追加）
    壁はふつう平行な2本線（間 1.5〜40cm）で描く。相方のいない線は、両端が壁につながっている物（柱の面・壁の端の小口）だけ残す。
@@ -1595,6 +1595,62 @@ function guessScale(segs,texts,arcs,uf){uf=uf||0.001;const k=uf*1000;  /* 寸法
   const doorR=(arcs||[]).filter(a=>a.sweep>80&&a.sweep<100).map(a=>a.r).sort((a,b)=>a-b);
   if(doorR.length){const r=doorR[doorR.length>>1];if(r*k<100){let b=1,bd=1e9;SCALES.forEach(sc=>{const d=Math.abs(r*k*sc-850);if(d<bd){bd=d;b=sc}});return b}}
   return 1;
+}
+/* ---- 単位の推定（sw.69） ----
+ * 書いてある単位（$INSUNITS）のまま読むと現実の大きさにならない図面がある
+ * （m と書きながら cm の数字で描く生成AI系のDXFなど：800m×500m になって区画が作れず止まる）。
+ * そういう時だけ、図面の中の「実寸が分かっている物」の大きさから本当の単位を推し量る。
+ * 証拠は4種類：ドアの円弧の半径／ドア・窓のレイヤーの線の長さ／同じ直径の円の集まり／
+ * 寸法の数字と線の長さの一致。いちばん証拠の多い候補が、今の読みの証拠よりはっきり多く、
+ * 次点と競っていない時だけ採用する。証拠が弱い・割れている時は null（今まで通りの読み）。
+ * 採用した時は unitEst として表に出す（隠れて直すことはしない）。jww は対象外（実寸が確定） */
+const RG_UFS={mm:0.001,cm:0.01,dm:0.1,m:1};
+function rgUnitAnchors(segs,texts,arcs,circs,M){
+  let door=0,win=0;
+  (arcs||[]).forEach(a=>{if(a.sweep>60&&a.sweep<120){const r=a.r*M;if(r>=0.45&&r<=1.3)door++}});
+  /* ドア・窓のレイヤーの線：円弧を刻んだ線（s[7] 付き）は数えない（円弧の弦が、10倍の単位で
+   * 「ドアらしい長さ」に化けるため）。レイヤー内でいちばん長い線の7割以上の物だけを数える
+   * （扉・窓そのものの長さであって、枠の小片ではない物） */
+  const DRE=/DOOR|ドア|扉/i,WRE=/WINDOW|窓/i,lyMax={},lySegs=[];
+  segs.forEach(s=>{if(s[7]!=null)return;const ly=s[0]||"";if(!DRE.test(ly)&&!WRE.test(ly))return;const L=Math.hypot(s[3]-s[1],s[4]-s[2]);if(!(L>0))return;
+    if(lyMax[ly]==null||L>lyMax[ly])lyMax[ly]=L;lySegs.push([ly,L])});
+  lySegs.forEach(([ly,L])=>{if(L<lyMax[ly]*0.7)return;const m=L*M;
+    if(DRE.test(ly)){if(m>=0.45&&m<=1.3)door++}else if(m>=0.6&&m<=2.4)win++});
+  const ds=(circs||[]).map(c=>2*c.r*M).filter(d=>d>=0.1&&d<=0.4).sort((a,b)=>a-b);
+  let circ=0;for(let i=0;i<ds.length;){let j=i;while(j+1<ds.length&&ds[j+1]<=ds[i]*1.05)j++;if(j-i+1>circ)circ=j-i+1;i=j+1}
+  if(circ<3)circ=0;
+  let dim=0;
+  const nums=(texts||[]).map(t=>+norm(t.t).replace(/[,，\s]/g,"")).filter(v=>Number.isFinite(v)&&v>=300&&v<=200000);
+  if(nums.length){const lens=segs.filter(s=>s[7]==null).map(s=>Math.hypot(s[3]-s[1],s[4]-s[2])*M).filter(l=>l>0).sort((a,b)=>a-b);
+    if(lens.length){const has=v=>{let lo=0,hi=lens.length-1;while(lo<=hi){const m=(lo+hi)>>1;if(Math.abs(lens[m]-v)<=Math.max(0.0005,v*0.006))return true;if(lens[m]<v)lo=m+1;else hi=m-1}return false};
+      nums.forEach(v=>{if(has(v/1000))dim++})}}
+  return {door,win,circ,dim,total:door+win+circ+dim};
+}
+function rgEstimateUnit(segs,texts,arcs,circs,curUnit,curScale,declaredUnit){
+  const ext=M=>{let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;segs.forEach(s=>{x0=Math.min(x0,s[1],s[3]);x1=Math.max(x1,s[1],s[3]);y0=Math.min(y0,s[2],s[4]);y1=Math.max(y1,s[2],s[4])});
+    const w=(x1-x0)*M,h=(y1-y0)*M;return {w,h,area:w*h,max:Math.max(w,h)}};
+  const curM=(RG_UFS[curUnit]||0.001)*curScale,ce=ext(curM);
+  /* 今の読みで現実の大きさ（面積1〜250000㎡・一辺250m以下）なら推定はしない */
+  if(ce.area>=1&&ce.area<=250000&&ce.max<=250)return null;
+  const curA=rgUnitAnchors(segs,texts,arcs,circs,curM);
+  /* 候補は単位の梯子だけ（mm・cm・dm・m）。縮尺は図面の性質なので、今の読みの縮尺を
+   * そのまま使う（候補ごとに縮尺を当て直すと、縮尺の方が単位のずれを吸ってしまう） */
+  const cands=[];
+  for(const u of ["mm","cm","dm","m"]){if(u===curUnit)continue;const M=RG_UFS[u]*curScale,e=ext(M);
+    if(!(e.area>=1&&e.area<=250000&&e.max<=250&&e.max>=2))continue;
+    cands.push({unit:u,scale:curScale,M,ext:e,anchors:rgUnitAnchors(segs,texts,arcs,circs,M)})}
+  if(!cands.length)return null;
+  cands.sort((a,b)=>b.anchors.total-a.anchors.total);
+  const win=cands[0],second=cands[1];
+  if(win.anchors.total<3)return null;                        /* 証拠が弱い */
+  if(win.anchors.total<=curA.total)return null;              /* 今の読みの証拠の方が多い */
+  if(curA.total>0&&win.anchors.total<2*curA.total)return null;
+  if(second&&second.anchors.total>=3&&second.anchors.total>=win.anchors.total/2)return null;  /* 証拠が割れている */
+  /* 円の集まりだけが証拠の時は条件を強める（小さな円は単位の証拠として弱い）：
+   * 6件以上そろい、直した図面が一辺4m以上ある時だけ信じる */
+  if(win.anchors.door+win.anchors.win+win.anchors.dim===0&&(win.anchors.total<6||win.ext.max<4))return null;
+  const base=RG_UFS[declaredUnit]||RG_UFS[curUnit]||0.001;
+  return {coef:win.M/base,n:win.anchors.total,kinds:{door:win.anchors.door,win:win.anchors.win,circ:win.anchors.circ,dim:win.anchors.dim},from:curUnit,to:win.unit,scale:win.scale};
 }
 /* 床の目地・ハッチ：同じ長さ・同じ間隔で6本以上並んだ線 */
 function findHatch(segs){
@@ -1710,14 +1766,20 @@ function rgInit(entry){
   segs.forEach(s=>{const k=gkey(s);if(!g[k])g[k]={key:k,layer:s[0],color:s[5],lw:s[6],len:0,n:0};g[k].n++;g[k].len+=Math.hypot(s[3]-s[1],s[4]-s[2])});
   let mx=Infinity,Mx=-Infinity;segs.forEach(s=>{mx=Math.min(mx,s[1],s[3]);Mx=Math.max(Mx,s[1],s[3])});
   let unit=entry.geo.insunits===6?"m":entry.geo.insunits===5?"cm":entry.geo.insunits===4?"mm":"";
+  const declaredUnit=unit;
   /* 書いてある単位が図面の大きさと合わない時（m のはずが幅2km超、cm のはずが幅1km超）は、mm で描いた図面と見る。
      単位を書き出すソフトの初期値のままになっている図面がある。jww は縮尺から実寸を出しているので対象外 */
   if(!entry.geo.real&&((unit==="m"&&(Mx-mx)>2000)||(unit==="cm"&&(Mx-mx)>100000)))unit="mm";
   if(!unit){  /* 単位が書いていない：全体が小さくて、ドアの円弧が0.5〜1.2なら m で描いた図面 */
     const dr=(entry.geo.arcs||[]).filter(a=>a.sweep>80&&a.sweep<100).map(a=>a.r).sort((a,b)=>a-b),r=dr.length?dr[dr.length>>1]:0;
     unit=(Mx-mx)>0&&(Mx-mx)<300&&r>=0.5&&r<=1.2?"m":"mm"}
-  const scale=entry.geo.real?1:guessScale(segs,entry.texts,entry.geo.arcs,unit==="m"?1:unit==="cm"?0.01:0.001);
-  RG={segs,arcs:entry.geo.arcs||[],texts:entry.texts,unit,scale,scaleGuess:scale,gap:1.8,zoom:1,autoHatch:true,autoDoor:true,
+  let scale=entry.geo.real?1:guessScale(segs,entry.texts,entry.geo.arcs,unit==="m"?1:unit==="cm"?0.01:0.001);
+  /* 単位の推定（sw.69）：書いてある単位のままでは現実の大きさにならない時だけ、単位を推し量って読み直す。
+     採用した時だけ unitEst に残して表に出す。決めきれない時は今まで通りの読みのまま */
+  let unitEst=null;
+  if(!entry.geo.real){try{const est=rgEstimateUnit(segs,entry.texts,entry.geo.arcs,entry.geo.circs,unit,scale,declaredUnit);
+    if(est){unitEst=est;unit=est.to;scale=est.scale}}catch(e){unitEst=null}}
+  RG={segs,arcs:entry.geo.arcs||[],texts:entry.texts,unit,scale,scaleGuess:scale,unitEst,gap:1.8,zoom:1,autoHatch:true,autoDoor:true,
     groups:Object.values(g).sort((a,b)=>b.len-a.len).map(x=>({...x,on:!SKIP_LAYER.test(x.layer)})),faces:[],msg:""};
   RG.hatch=findHatch(segs);
   rgBoothSetup();
@@ -3497,7 +3559,7 @@ window.KakuEngine={
     /* 図面の見出し（「1階平面図」「2F」など）：階の名前を付けるのに使う */
     const FL=/(?:(?:B|地下)\s*[0-9]+|[0-9]+|[一二三四五六七八九十]+|R|PH)\s*(?:階|FL|F)/;
     const titles=[];(RG.texts||[]).forEach(t=>{const n=norm(String(t.t||"")).replace(/\s+/g,"");if(!n||n.length>16||!FL.test(n))return;const q=KAKU_rerot([t.x*M,t.y*M],M);titles.push({t:n,x:+q[0].toFixed(3),y:+q[1].toFixed(3)})});
-    return{segs,dsegs,gsegs,faces,titles,unit:RG.unit,scale:RG.scale}},
+    return{segs,dsegs,gsegs,faces,titles,unit:RG.unit,scale:RG.scale,unitEst:RG.unitEst||null}},
   csv(){return csvText()},
   pdf(){if(!estRows().length)return false;deliverPDF(pdfName(),estimateHTML(),{w:595.2,h:841.8});return true},
   invoice(){if(!estRows().length)return false;deliverPDF(invName(),estimateHTML(true),{w:595.2,h:841.8});return true},

@@ -91,7 +91,7 @@ const r2 = v => Math.round(v * 100) / 100;
 const r3 = v => Math.round(v * 1000) / 1000;
 
 /* DXF（文字列・ArrayBuffer・Uint8Array）から寸法を抜く。読めなければ [] */
-export function extractDxfDims(input) {
+export function extractDxfDims(input, opt = {}) {
   const text = toText(input);
   if (!text) return [];
   const pairs = pairsOf(text);
@@ -105,6 +105,10 @@ export function extractDxfDims(input) {
       break;
     }
   }
+  /* 単位の推定で読み直した図面（drawing.unitEst）では、宣言単位に対する補正係数を
+   * 掛けて、寸法の値・座標を読み取り結果（実寸）と同じ物さしにそろえる。
+   * opt.unitCoef が無い時は今までと完全に同じ動き */
+  if (opt && Number.isFinite(opt.unitCoef) && opt.unitCoef > 0) factor *= opt.unitCoef;
   const dims = [];
   let section = '', ent = null, wantSectionName = false;
   const flush = () => {

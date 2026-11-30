@@ -3,6 +3,7 @@
  * 読み取りの精度を変えないため、前のKAKUのコードには手を入れない（テスト図面22枚と実図面で同じ結果になることを確かめてある）。
  * 前のKAKUの保存場所には、作業用の案件と図面を残さない（読み終わったら消す）。 */
 import { stitchTexts } from './textstitch.js';
+import { pairDoorArcs, widenDoorRuns } from './doorpair.js';
 
 let readerPromise = null;
 export function getReader() {
@@ -54,7 +55,7 @@ export async function readWithFixtures(file, opt = {}) {
     await step('器具・ドア・開口を調べています');
     const R = G(`(()=>{const P=KAKU_plan,F=KAKU_fix,q=v=>Math.round(v*1000)/1000;
       const plan={segs:P.segs.map(s=>s.map(q)),dsegs:(P.dsegs||[]).map(s=>s.map(q)),gsegs:(P.gsegs||[]).map(s=>s.map(q)),
-        faces:P.faces.map(f=>({i:f.i,name:f.name||'',area:f.area,peri:f.peri,ch:f.ch||0,poly:f.poly.map(p=>[q(p[0]),q(p[1])])})),titles:(P.titles||[]).slice(0,40)};
+        faces:P.faces.map(f=>({i:f.i,name:f.name||'',area:f.area,peri:f.peri,ch:f.ch||0,poly:f.poly.map(p=>[q(p[0]),q(p[1])])})),titles:(P.titles||[]).slice(0,40),unitEst:P.unitEst||null};
       let fixtures=[],open={};
       if(F&&F.fx){fixtures=F.fx.map(x=>{let o=null;try{o=KF_OUT[x.t]?KF_outPt(x):null}catch(e){}return{t:x.t,b:KF_gbox(x.b).map(q),back:KF_gback(x.back)||'',out:o?o.map(q):null}});
         const O=(typeof KX_openScan==='function'&&KX_openScan())||{};
@@ -111,13 +112,13 @@ export async function readWithFixtures(file, opt = {}) {
     out.rescue = null;
     try {
       await step('器具の取りこぼしが無いか調べています');
-      G(`window.__kxRescue='__pending';(async()=>{try{
+      G(`window.__kxRescue='__pending';window.__kxDoorArcs='__pending';(async()=>{try{
         const inp=document.getElementById('file'),file=inp&&inp.files&&inp.files[0];
-        if(!file){window.__kxRescue='null';return}
+        if(!file){window.__kxRescue='null';window.__kxDoorArcs='null';return}
         const nm=(file.name||'').toLowerCase();let R=null;
         if(/\\.dxf$/.test(nm)){const buf=await file.arrayBuffer();let str;try{str=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){str=new TextDecoder('shift_jis').decode(buf)}R=KE_parseDXF(str)}
         else{const buf=await file.arrayBuffer();R=await KE_parseJWW(buf,{blocks:true})}
-        if(!R||!R.ents||!R.ents.length){window.__kxRescue='null';return}
+        if(!R||!R.ents||!R.ents.length){window.__kxRescue='null';window.__kxDoorArcs='null';return}
         KE_scaleUnits(R);const fac=1/1000;let rot=0;try{rot=(KAKU_fix&&KAKU_fix.rot)||0}catch(e){}
         if(!rot){try{rot=KF_angle(KAKU_plan)||0}catch(e){}}
         if(rot){const T=p=>{const q=KF_L([p[0]/1000,p[1]/1000],rot);return[q[0]*1000,q[1]*1000]};R.ents.forEach(e=>{['a','b','c','p'].forEach(k=>{if(e[k]&&e[k].length===2)e[k]=T(e[k])});if(e.pts)e.pts=e.pts.map(T);if(e.ell)e.ell=e.ell.map(T)})}
@@ -125,7 +126,7 @@ export async function readWithFixtures(file, opt = {}) {
         const P=KF_P();let X0=Infinity,Y0=Infinity,X1=-Infinity,Y1=-Infinity;
         P.segs.forEach(s=>{X0=Math.min(X0,s[0],s[2]);X1=Math.max(X1,s[0],s[2]);Y0=Math.min(Y0,s[1],s[3]);Y1=Math.max(Y1,s[1],s[3])});
         X0-=.3;Y0-=.3;X1+=.3;Y1+=.3;
-        const L=[],st={},doorLy=new Set();
+        const L=[],st={},doorLy=new Set(),doorArcs=[];const q3=v=>Math.round(v*1000)/1000;
         R.ents.forEach(e=>{if(e.k==='text'||e.k==='insert'||e.k==='solid')return;let pts=null,cv=0;
           if(e.k==='line')pts=[e.a,e.b];
           else if(e.k==='poly')pts=e.closed&&e.pts.length>2?[...e.pts,e.pts[0]]:e.pts;
@@ -139,7 +140,11 @@ export async function readWithFixtures(file, opt = {}) {
           if(b[0]<X0||b[2]>X1||b[1]<Y0||b[3]>Y1)return;
           const s=st[e.ly||'']||(st[e.ly||'']={t:0,l:0,n:0});
           for(let k=1;k<m.length;k++){const d=Math.hypot(m[k][0]-m[k-1][0],m[k][1]-m[k-1][1]);s.t+=d;if(d>=1.2&&!cv){s.l+=d;s.n++}}
+          /* ドア円弧のペア化（js/doorpair.js）の材料：読み取りのドア検出（半径0.45〜1.25）より
+           * 広い範囲の円弧を、中心・半径・端点（m）で集める。使うのはペア化だけで、救済には影響しない */
+          if(e.k==='arc'){const rr=e.r*fac,sww=Math.abs(e.sweep||0);if(rr>=.30&&rr<=1.45&&sww>=65&&sww<=115&&!KF_SKIP.test(e.ly||'')&&e.c&&m.length>=2)doorArcs.push({c:[q3(e.c[0]*fac),q3(e.c[1]*fac)],r:q3(rr),a:[q3(m[0][0]),q3(m[0][1])],b:[q3(m[m.length-1][0]),q3(m[m.length-1][1])]})}
           L.push(e)});
+        window.__kxDoorArcs=JSON.stringify(doorArcs);
         const FURN=/家具|什器|備品|データ|デスク|FURN|DATA/i;
         const cand=new Set(Object.keys(st).filter(ly=>{const s=st[ly];return s.n>=6&&s.t>0&&s.l/s.t>=.6&&doorLy.has(ly)&&!KF_SKIP.test(ly)&&!FURN.test(ly)}));
         if(!cand.size){window.__kxRescue='null';return}
@@ -151,10 +156,26 @@ export async function readWithFixtures(file, opt = {}) {
           else if(e.k==='circle'){if(e.c)o.c=e.c.map(q);o.r=e.r;if(e.ell)o.ell=e.ell.map(p=>p.map(q))}
           return o});
         window.__kxRescue=JSON.stringify({ents,roles,rot});
-      }catch(e){window.__kxRescue='null'}})()`);
+      }catch(e){window.__kxRescue='null';window.__kxDoorArcs='null'}})()`);
       const rj = await wait(() => { const v = G('window.__kxRescue'); return (typeof v === 'string' && v !== '__pending') ? v : null; }, 90000);
       if (rj && rj !== 'null') { try { out.rescue = JSON.parse(rj); } catch (e) { out.rescue = null; } }
     } catch (e) { console.warn('器具の救済の材料を取れませんでした', e); out.rescue = null; }
+    /* ドア円弧のペア化（親子ドア・両開き）：救済の材料取りのついでに集めた円弧からペアを作り、
+     * openScan のドアランをペア全幅に広げる（js/doorpair.js）。小さい扉（375〜400mm）は
+     * 読み取りのドア検出の半径下限（0.45m）未満で doorList に入らず、親子ドアが片開きとして
+     * 引かれていたのを直す。材料が取れない・ペアが無ければ従来通り（out.open は不変） */
+    out.doorPairs = [];
+    try {
+      const aj = G('window.__kxDoorArcs');
+      const arcs = (typeof aj === 'string' && aj !== '__pending' && aj !== 'null') ? JSON.parse(aj) : null;
+      if (arcs && arcs.length) {
+        const pairs = pairDoorArcs(arcs);
+        if (pairs.length) {
+          out.doorPairs = pairs.map(p => ({ kind: p.kind, w: p.w, big: { c: p.big.c, r: p.big.r }, small: { c: p.small.c, r: p.small.r }, mid: p.mid }));
+          out.open = widenDoorRuns(out.open, out.doorPairs).open;
+        }
+      }
+    } catch (e) { console.warn('ドアのペア化に失敗', e); }
     /* 新しい読み取り・段階3：線のまとまりの「使う・使わない」を選び直して、同じ区画探しをもう一度回す。
      * opt.regroup(out, raw) が「使わないにするまとまりの番号」を返した時だけ回す。回した後は元の選び方に戻して探し直すので、今の読み取りの結果は変わらない。
      * 開口（ドア・扉の無い開口）は、前のKAKUの調べ方に、探し直した区画を一時的に渡して出す */
@@ -181,7 +202,7 @@ export async function readWithFixtures(file, opt = {}) {
               Object.keys(O).forEach(k=>{open[k]=O[k].map(r=>({ty:r.ty,len:Math.round(r.len*100)/100,a:r.a.map(q),b:r.b.map(q),n:r.n.map(q)}))});
               return JSON.stringify({open,faces:P.faces.map(f=>({i:f.i,name:f.name||'',area:f.area,peri:f.peri,ch:f.ch||0,poly:f.poly.map(p=>[q(p[0]),q(p[1])])}))})})()`));
             W.__kxP2 = null;
-            out.v2 = { faces: R2.faces, open: R2.open, off };
+            out.v2 = { faces: R2.faces, open: (out.doorPairs && out.doorPairs.length) ? widenDoorRuns(R2.open, out.doorPairs).open : R2.open, off };
           }
         }
       } catch (e) { console.warn('区画の探し直しに失敗', e); }

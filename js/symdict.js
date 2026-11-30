@@ -4259,6 +4259,23 @@ export function classifyCluster(f, userDict = [], ctx = null, scale = 1, guard =
     const fb = faucetBasinEvidence({ short, long, arcShare: f.arcShare, closed: f.closed, dividers: f.dividers, coreTiny: f.coreTiny }, sc);
     if (fb) return capBareHit({ ...fb, short, long }, guard);
   }
+  /* 小便器の形の反証分岐（2026-11-29、大きさに依らない特徴の実測から）：
+   * 素の判定が小便器で確定しそうでも、次のどちらかがあれば「類似」に落とす。
+   *   corner（角の丸み）：外形の四隅にある短い線の割合が 0.10 以上。小便器は壁側が
+   *     直線で四隅に短い線がほぼ無い（実測 12 件：平均 0.024・最大 0.084）が、
+   *     事務椅子は四隅とも丸く 0.16〜0.33 になる（日本モウルドの椅子 4 件が
+   *     小便器 0.975 で誤確定していた実測）。
+   *   fabric（線の粗さ）：線の長さの中央値が長辺の 0.5 以上。曲線を短い線で
+   *     近似する衛生器具の記号ではあり得ず（実測の小便器は 0.008 前後）、
+   *     通り芯の印などが数本の長い直線で小便器に誤確定していた（江南 6 件）。
+   * 落とした先は通常の類似と同じく文脈（promoteChair の衛生アンカー）で
+   * 確定に戻れる。洋式大便器には使わない（実測で本物の便器は角の割合が
+   * 0.17 前後あり、タンク側の形が効いている）。記録：work/symdict/FEATURE_HUNT_2026-11-29.md */
+  if (r.result === '小便器') {
+    const veto = (f.cornerArc != null && f.cornerArc >= 0.10) ? 'corner'
+      : (f.medRel != null && f.medRel >= 0.5) ? 'fabric' : null;
+    if (veto) return capBareHit(promoteChair({ verdict: "near", category: '小便器', score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore, shapeVeto: veto }, ctx), guard);
+  }
   if (r.result === "不明") return { verdict: "unknown", category: null, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore };
   if (r.result === "要確認") return capBareHit(promoteChair({ verdict: "near", category: r.category, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore, sizeVeto: r.sizeVeto }, ctx), guard);
   return capBareHit({ verdict: "hit", category: r.result, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore }, guard);

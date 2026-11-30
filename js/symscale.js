@@ -163,12 +163,16 @@ export function symScaleFor(d) {
 /* ===== 縮尺・換算係数の検証（表示と手入力の入口） =====
  * 係数は「実寸 = 図面で測った長さ × 係数」で統一する（寸法の答え合わせの比率と
  * 同じ向き。用紙mm 1/50 の図面なら約 50、実寸どおりなら 1）。
- * 状態は4つ：
+ * 状態は5つ：
  *   verified   寸法の答え合わせ（比率が 1% 以内）か、便器の大きさの証拠で確定
  *   mismatch   寸法の答え合わせで比率が 1% を超えてずれている（値は赤で出す）
  *   unverified 答え合わせできる材料が無く、係数 1 は仮の置き方（値は赤で出す）
  *   manual     人が要確認リストから係数を決めた（出どころは手入力）
- * 戻り値: { state, coef, autoCoef, source, n, why }
+ *   unitest    書いてある単位のままでは現実の大きさにならなかったので、読み取りの
+ *              部品が単位を推定して読み直した（drawing.unitEst）。読み直した後の
+ *              座標は実寸なので係数は 1。要確認には数えない（手入力と同じ扱い：
+ *              行は出すが、残り件数には入れない）。手入力があればそちらが優先
+ * 戻り値: { state, coef, autoCoef, source, n, why, unitEst? }
  *   coef     今効いている係数（manual なら手入力、それ以外は自動の値）
  *   autoCoef 自動だけならこの値（証拠が無ければ null）。編集画面の「自動に戻す」用
  * この関数は図面レコードを書き換えない（dimCheckFor / symScaleFor が従来どおり
@@ -178,6 +182,8 @@ export function scaleCheck(d) {
   const auto = autoScaleOf(d);
   const k = userCoef(d);
   if (k !== null) return { state: 'manual', coef: k, autoCoef: auto ? auto.coef : null, autoSource: auto ? auto.source : null, source: 'user', n: auto ? auto.n : 0, why: (auto && auto.why) || '' };
+  const ue = d.unitEst || null;
+  if (ue && Number.isFinite(ue.coef) && ue.coef > 0) return { state: 'unitest', coef: 1, autoCoef: 1, autoSource: 'unitest', source: 'unitest', n: ue.n || 0, why: '', unitEst: ue };
   if (auto) return { state: auto.state, coef: auto.coef, autoCoef: auto.coef, autoSource: auto.source, source: auto.source, n: auto.n, why: auto.why || '' };
   return { state: 'unverified', coef: 1, autoCoef: null, autoSource: null, source: null, n: 0, why: unverifiedWhy(d) };
 }
