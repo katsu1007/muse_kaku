@@ -10,9 +10,13 @@
  *      JWW ではこの証拠は無く、2 に落ちる。
  *   2. 便器の大きさ（JWW 含む）: 洋式大便器は描画の長さが 690〜800mm に収まる
  *      （実測：TOILET_JWW.md の平面 690/760/785、CES9415 の 713。基準の中央は 760）。
- *      標本は「読み取りが便器と拾った器具」と「辞書が便器で確定した線の候補」。
+ *      標本は「辞書が形の特徴で洋式大便器と確定した線の候補（クラスタ）」だけ。
+ *      読み取りの器具ラベル（t === 'toilet'）は材料にしない（2026-12-01 の事故：
+ *      椅子の背もたれや親子ドアの小さい扉まで「便器」と拾われ、その大きさが
+ *      そのまま係数になった。チェックパック7・村中さんの判定で確定）。
  *      長さの中央値が実在帯 [690, 800] の中なら縮尺は合っていると見て 1 のまま。
- *      帯の外なら、中央値 ÷ 760 を factor とする。
+ *      帯の外なら、中央値 ÷ 760 を factor とする。ただし中央値と同じ寸法が標本の
+ *      半数を超える時は、同一ブロックの繰り返しとみなして帯の外の推定には使わない。
  *      小便器は器具の外形に仕切り板まで入る図面があり（実測 503×344）、外形の長さが
  *      一定しないので標本にしない。洗面器などは寸法帯が広く、証拠として弱いので使わない。
  *
@@ -37,6 +41,10 @@ export const TOILET_LONG_REF = 760;
 /* 標本の最低件数と、ばらつき（MAD ÷ 中央値）の上限 */
 export const SYM_MIN_SAMPLES = 5;
 export const SYM_SPREAD_MAX = 0.05;
+/* 同一寸法の繰り返しの上限：中央値と同じ寸法（mm に丸めた値）の割合がこれを
+ * 超えたら、その中央値は独立した標本の集まりではなく同一ブロックの繰り返しと
+ * みなし、帯の外の推定には使わない（2026-12-01 の事故：同寸法が 10/14 件） */
+export const SYM_REPEAT_MAX = 0.5;
 /* 寸法の証拠として使う最低件数と、中央値への一致割合の下限 */
 export const DIM_MIN_COUNT = 3;
 export const DIM_AGREE_MIN = 0.8;
@@ -47,6 +55,14 @@ const medianOf = xs => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 const madOf = (xs, med) => medianOf(xs.map(x => Math.abs(x - med)));
+
+/* 中央値と同じ寸法（mm に丸めた値）が標本に占める割合。同一ブロックの
+ * 繰り返しかどうかの物差し（factorFromSymbols のガードと、決めきれなかった
+ * 理由の言い分けで使う） */
+const medianBucketShare = (xs, med) => {
+  const b = Math.round(med);
+  return xs.filter(x => Math.round(x) === b).length / xs.length;
+};
 
 /* 寸法の答え合わせ（dimCheck = { n, median, outliers }）から factor を出す。
  * dimCheck.median は「寸法の値（実寸）÷ 定義点の距離（座標の長さ）」なので、
@@ -68,7 +84,10 @@ export function factorFromDims(dimCheck) {
 /* 便器の描画の長さ（mm）の列から factor を出す。
  * 中央値が実在帯 [690, 800] の中なら、縮尺が合っている証拠として factor 1 を返す
  * （証拠なしの null とは区別する）。帯の外で、標本が 5 件以上・ばらつき 5% 以下
- * の時だけ、中央値 ÷ 基準寸法を factor とする。それ以外は null（弱い証拠）。 */
+ * の時だけ、中央値 ÷ 基準寸法を factor とする。それ以外は null（弱い証拠）。
+ * 同一ブロックの繰り返しガード：帯の外では、中央値と同じ寸法が標本の半数を
+ * 超える時は null にする。中央値がそのまま係数になるのは帯の外だけなので、
+ * ガードも帯の外だけに掛ける（帯の中は factor 1 で、繰り返しでも数字は動かない） */
 export function factorFromSymbols(longs) {
   const xs = (longs || []).filter(x => Number.isFinite(x) && x > 0);
   if (xs.length < SYM_MIN_SAMPLES) return null;
@@ -77,23 +96,24 @@ export function factorFromSymbols(longs) {
   if (!(spread <= SYM_SPREAD_MAX)) return null;
   if (med >= TOILET_LONG_BAND[0] && med <= TOILET_LONG_BAND[1])
     return { factor: 1, source: 'symbols', n: xs.length, spread };
+  if (medianBucketShare(xs, med) > SYM_REPEAT_MAX) return null;
   const factor = med / TOILET_LONG_REF;
   if (!(factor >= 0.3 && factor <= 3)) return null;
   if (Math.abs(factor - 1) <= 0.01) return { factor: 1, source: 'symbols', n: xs.length, spread };
   return { factor, source: 'symbols', n: xs.length, spread };
 }
 
-/* 便器の標本の長さを集める。
- * - 器具（fixtures）: 読み取りが便器（t === 'toilet'）と拾った物の外形の長辺。
- * - 線の候補（clusters）: 辞書が補正なしで「洋式大便器」と確定した物の長辺。
- *   （自分の辞書は使わない＝初期状態の辞書で数える） */
+/* 便器の標本の長さを集める。材料は「辞書が形の特徴で洋式大便器と確定した
+ * 線の候補（クラスタ）」だけ（補正なし＝factor 1 で数える。自分の推定で
+ * 確定した物は数えない）。
+ * 読み取りの器具ラベル（t === 'toilet'）は材料にしない：ラベルは形の証拠では
+ * なく、椅子の背もたれ・親子ドアの小さい扉まで「便器」として拾われる
+ * （2026-12-01 日本モウルドJWW：標本14件すべてがラベル由来で、便器は0件。
+ * 椅子の背もたれ10件の中央値 569 がそのまま factor 0.749 になった。
+ * チェックパック7・村中さんの判定）。引数の fixtures は呼び出し側の互換の
+ * ため残すが、標本には使わない */
 export function toiletLongs(fixtures, clusters) {
   const out = [];
-  for (const x of fixtures || []) {
-    if (!x || x.t !== 'toilet' || !x.b || x.b.length < 4) continue;
-    const long = Math.max(Math.abs(x.b[2] - x.b[0]), Math.abs(x.b[3] - x.b[1])) * 1000;
-    if (long > 0) out.push(long);
-  }
   for (const x of clusters || []) {
     if (!x || !(x.long > 0)) continue;
     let r = null;
@@ -119,7 +139,12 @@ export function estimateSymScale(input = {}) {
   else if (longs.length < SYM_MIN_SAMPLES) why = `便器の標本が${SYM_MIN_SAMPLES}件未満（${longs.length}件）`;
   else {
     const med = medianOf(longs);
-    why = (madOf(longs, med) / med > SYM_SPREAD_MAX) ? '便器の大きさがばらついている' : '便器の大きさが実在帯から大きく外れている';
+    if (madOf(longs, med) / med > SYM_SPREAD_MAX) why = '便器の大きさがばらついている';
+    else if (med < TOILET_LONG_BAND[0] || med > TOILET_LONG_BAND[1]) {
+      why = medianBucketShare(longs, med) > SYM_REPEAT_MAX
+        ? '同じ大きさの繰り返しが多く、標本として信用できない'
+        : '便器の大きさが実在帯から大きく外れている';
+    } else why = '便器の大きさが実在帯から大きく外れている';
   }
   return { factor: 1, source: null, n: longs.length, spread: null, why };
 }
@@ -164,7 +189,9 @@ export function symScaleFor(d) {
  * 係数は「実寸 = 図面で測った長さ × 係数」で統一する（寸法の答え合わせの比率と
  * 同じ向き。用紙mm 1/50 の図面なら約 50、実寸どおりなら 1）。
  * 状態は5つ：
- *   verified   寸法の答え合わせ（比率が 1% 以内）か、便器の大きさの証拠で確定
+ *   verified   寸法の答え合わせ（比率が 1% 以内）で確定した時だけ。便器の大きさ
+ *              からの推定（出所 symbols）は、寸法の答え合わせが無い推定なので
+ *              「検証済み」にはしない（未検証に倒す。2026-12-01）
  *   mismatch   寸法の答え合わせで比率が 1% を超えてずれている（値は赤で出す）
  *   unverified 答え合わせできる材料が無く、係数 1 は仮の置き方（値は赤で出す）
  *   manual     人が要確認リストから係数を決めた（出どころは手入力）
@@ -200,8 +227,11 @@ function autoScaleOf(d) {
   }
   let ss = null;
   try { ss = symScaleFor(d); } catch (e) { ss = null; }
-  /* symScaleFor は手入力も返すので、source が 'user' の時は自動の証拠とは扱わない */
-  if (ss && (ss.source === 'dims' || ss.source === 'symbols') && ss.factor > 0)
+  /* symScaleFor は手入力も返すので、source が 'user' の時は自動の証拠とは扱わない。
+   * 出所が 'symbols'（便器の大きさからの推定）の係数も「検証済み」にはしない：
+   * 寸法の答え合わせが無い推定なので、未検証側（赤字＋要確認リスト）に倒す
+   * （2026-12-01。推定値そのものは辞書の寸法判定に残るが、確定の表示には使わない） */
+  if (ss && ss.source === 'dims' && ss.factor > 0)
     return { state: 'verified', coef: 1 / ss.factor, source: ss.source, n: ss.n };
   return null;
 }
@@ -213,6 +243,7 @@ function unverifiedWhy(d) {
   if (!dims.some(x => x && x.p1 && x.p2)) return '寸法に定義点が残っていないため答え合わせできません（図面を読み直すと出ます）';
   let ss = null;
   try { ss = symScaleFor(d); } catch (e) { ss = null; }
+  if (ss && ss.source === 'symbols') return '寸法の答え合わせができず、便器の大きさからの推定だけのため、決めきれていません';
   if (ss && ss.source !== 'user' && ss.why) return `寸法の証拠が弱く、${ss.why}ため、決めきれていません`;
   return '答え合わせできる寸法が足りません';
 }

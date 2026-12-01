@@ -2,7 +2,7 @@
  * factor は「図面の座標が実寸の何倍か」。辞書の寸法判定では 実寸 = 測った寸法 ÷ factor。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { factorFromDims, factorFromSymbols, estimateSymScale, symScaleFor, TOILET_LONG_REF } from '../js/symscale.js';
+import { factorFromDims, factorFromSymbols, estimateSymScale, symScaleFor, toiletLongs, TOILET_LONG_REF } from '../js/symscale.js';
 import { classifySymbol, classifyBox, classifyCluster } from '../js/symdict.js';
 
 /* ===== (a) 寸法からの導出 =====
@@ -98,11 +98,54 @@ test('推定：寸法が使える時は寸法が優先（便器の標本がず�
   assert.equal(r.factor, 1);
 });
 
-test('推定：器具の便器から標本を集める（JWW 経路）', () => {
+/* 標本の集め方（2026-12-01 変更）：材料は「辞書が形の特徴で洋式大便器と
+ * 確定したクラスタ」だけ。読み取りの器具ラベル（t === 'toilet'）は形の証拠では
+ * なく、椅子の背もたれ・親子ドアの小さい扉まで拾われて係数になった事故が
+ * あるため、材料にしない（チェックパック7） */
+const toiletCluster = long => ({ short: 380 + Math.round((long - 700) * 0.35), long, arcShare: 0.6, closed: true, dividers: 0 });
+
+test('推定：器具ラベル（t=toilet）だけでは標本にならない', () => {
   const fixtures = Array.from({ length: 8 }, () => ({ t: 'toilet', b: [0, 0, 0.45, 0.456] }));
+  assert.deepEqual(toiletLongs(fixtures, []), []);
   const r = estimateSymScale({ dimCheck: null, fixtures, clusters: [] });
+  assert.equal(r.source, null);
+  assert.equal(r.factor, 1);
+  assert.match(r.why, /標本が無い/);
+});
+
+test('推定：形で確定したクラスタから標本を集める（JWW 経路）', () => {
+  const clusters = [700, 720, 750, 765, 780, 795].map(toiletCluster);
+  assert.equal(toiletLongs([], clusters).length, 6);
+  const r = estimateSymScale({ dimCheck: null, fixtures: [], clusters });
   assert.equal(r.source, 'symbols');
-  assert.ok(Math.abs(r.factor - 0.6) <= 0.01, `factor=${r.factor}`);
+  assert.equal(r.factor, 1);   /* 中央値 757.5 は実在帯の中 */
+});
+
+test('推定：便器で確定しないクラスタ（椅子の背もたれ 345×569）は標本に入らない', () => {
+  const chairBack = { short: 345, long: 569, arcShare: 0.5, closed: true, dividers: 0 };
+  assert.deepEqual(toiletLongs([], [chairBack]), []);
+});
+
+/* ===== (c2) 同一ブロックの繰り返しガード（2026-12-01） =====
+ * 中央値と同じ寸法が標本の半数を超える時は、その中央値は1つのブロックの
+ * 繰り返しとみなし、帯の外の推定には使わない */
+
+test('繰り返し：事故の実列（569×10・601×3・620）は null（中央値がそのまま係数にならない）', () => {
+  const longs = [...Array(10).fill(569), 601, 601, 601, 620];
+  assert.equal(factorFromSymbols(longs), null);
+});
+
+test('繰り返し：過半数でなければ帯の外でも推定できる', () => {
+  /* 中央値 572・同じ寸法は 2/8 件。ばらつきも 5% 以内 */
+  const r = factorFromSymbols([560, 565, 569, 569, 575, 580, 585, 590]);
+  assert.equal(r.source, 'symbols');
+  assert.ok(Math.abs(r.factor - 572 / TOILET_LONG_REF) <= 0.01, `factor=${r.factor}`);
+});
+
+test('繰り返し：帯の中なら同じ寸法ばかりでも factor 1（数字は動かない）', () => {
+  const r = factorFromSymbols([750, 750, 750, 750, 750, 750, 760, 770]);
+  assert.equal(r.factor, 1);
+  assert.equal(r.source, 'symbols');
 });
 
 test('symScaleFor：覚え書きが無ければ作り直して図面に覚える', () => {

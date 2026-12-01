@@ -73,6 +73,19 @@ test('電気の図らしいが電気レイヤーが特定できない時は unab
   assert.equal(r.active, false);
   assert.equal(r.unable, true);
   assert.match(r.why, /レイヤーが特定できず/);
+  /* unable でも、電気の図の面は regions に残る（場所へ飛べるように。kaku_generation で直した所） */
+  assert.equal(r.regions.length, 1);
+  assert.equal(r.regions[0].title, '照明配置図');
+  assert.equal(r.regions[0].cx, 5);
+  assert.equal(r.regions[0].cy, 5);
+});
+
+test('unable の時、電気の図でない面は regions に入らない', () => {
+  const sheets = [{ box: [0, 0, 10, 10], title: '照明配置図', kind: '' }, { box: [20, 0, 30, 10], title: '平面図', kind: '' }];
+  const r = countElectrical({ lyrSegs: [], texts: [], sheets, allSegs: [] });
+  assert.equal(r.unable, true);
+  assert.equal(r.regions.length, 1);
+  assert.equal(r.regions[0].title, '照明配置図');
 });
 
 test('bbox が角で触れるだけの2記号は合体しない（スパイクの失敗形）', () => {

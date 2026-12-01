@@ -174,6 +174,38 @@ export const SYM_DICT = [
      "straight_back": true
     },
     "notes": "簡略記号型：外形は矩形、ボウルは内側の閉じた円で描く描き方。平面表示記号（JIS A 0150 の流れ）の洋式便座の略し方と同型で、AIテスト図面 dxf_complex/07 の実測（外形500×600＋内円φ240）から一般化。実形の洋式（円弧の割合が大きい物）とは別物として、矩形＋内円のクラスタ専用（2026-11-24追加）"
+   },
+   {
+    "origin": "rule",
+    "label": "タンクレス・一体形（メーカー実測）",
+    "size_range_mm": {
+     "short": [
+      375,
+      415
+     ],
+     "long": [
+      640,
+      820
+     ]
+    },
+    "aspect_range": [
+     1.55,
+     2.15
+    ],
+    "primitives": {
+     "arc_share": [
+      0.55,
+      1
+     ],
+     "closed_outline": true,
+     "inner_closed": false,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "メーカーCAD平面の集計実測（2026-12-01、JWW一括資料の主流31件・本体輪郭のみ）に基づく一般化。便座・鉢の輪郭は描かれるが内側閉形にならない記号系統。短辺375〜410・長辺640〜820",
+    "needs_features": [
+     "innerClosed"
+    ]
    }
   ]
  },
@@ -318,6 +350,38 @@ export const SYM_DICT = [
     },
     "needs_features": ["innerClosed"],
     "notes": "JWW実図面の小便器は内側の鉢（楕円）が閉じて描かれる（ジェイテクト370×503・三井屋380×509/380×410で実測）。旧ルール（inner_closed=false前提）は欧米ブロック由来で実図面では発火しないため、内側閉形を必須とする実図面向け署名を追加。寸法帯は実測3モデル＋REFERENCE（壁掛350〜410・ストール奥行420前後、描画は付属部込みで〜510）から一般化。発火はclassifyFixtureShapeの小便器証拠分岐（内側最大閉形の弧率≥0.55等）経由でのみ表示に効く。"
+   },
+   {
+    "origin": "rule",
+    "label": "小便器（メーカー実測・内側鉢あり）",
+    "size_range_mm": {
+     "short": [
+      315,
+      465
+     ],
+     "long": [
+      350,
+      585
+     ]
+    },
+    "aspect_range": [
+     1.0,
+     1.5
+    ],
+    "primitives": {
+     "arc_share": [
+      0.5,
+      1
+     ],
+     "closed_outline": true,
+     "inner_closed": true,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "メーカーCAD平面の集計実測（2026-12-01、詳細平面18件・本体輪郭のみ）に基づく一般化。詳細平面では内側鉢が全件あり、短辺320〜458・長辺360〜542に分布。簡略外形（内側なし）は従来パターンが担当",
+    "needs_features": [
+     "innerClosed"
+    ]
    }
   ]
  },
@@ -678,6 +742,38 @@ export const SYM_DICT = [
      "inner_closed": true,
      "n_entities": 54
     }
+   },
+   {
+    "origin": "rule",
+    "label": "洗面化粧台（ユニット・メーカー実測）",
+    "size_range_mm": {
+     "short": [
+      430,
+      620
+     ],
+     "long": [
+      700,
+      1900
+     ]
+    },
+    "aspect_range": [
+     1.15,
+     3.2
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.35
+     ],
+     "closed_outline": true,
+     "inner_closed": true,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "メーカーCAD平面の集計実測（2026-12-01、洗面化粧台ユニット7件・本体輪郭のみ）に基づく一般化。奥行430〜620・幅700〜1900、ボウル内形あり・弧率は低め",
+    "needs_features": [
+     "innerClosed"
+    ]
    }
   ]
  },
@@ -1814,6 +1910,70 @@ export const SYM_DICT = [
      "inner_closed": true,
      "n_entities": 67
     }
+   },
+   {
+    "origin": "rule",
+    "label": "椅子（低弧率・実測）",
+    "size_range_mm": {
+     "short": [
+      420,
+      580
+     ],
+     "long": [
+      420,
+      620
+     ]
+    },
+    "aspect_range": [
+     0.85,
+     1.35
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.3
+     ],
+     "closed_outline": true,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "CADシンボル集の集計実測（2026-12-01、椅子4件・本体輪郭のみ）に基づく一般化。木製・来客用は弧率0.09〜0.23と低く、従来ルール（弧率0.3以上）が当たらない系統",
+    "needs_features": [
+     "arcShare"
+    ]
+   },
+   {
+    "origin": "rule",
+    "label": "事務椅子（メーカー実測）",
+    "size_range_mm": {
+     "short": [
+      530,
+      680
+     ],
+     "long": [
+      570,
+      720
+     ]
+    },
+    "aspect_range": [
+     0.95,
+     1.3
+    ],
+    "primitives": {
+     "arc_share": [
+      0.3,
+      1
+     ],
+     "closed_outline": true,
+     "inner_closed": true,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "メーカーCAD平面の集計実測（2026-12-01、事務椅子6件・本体輪郭のみ）に基づく一般化。短辺543〜666・長辺582〜699、座面の内形あり・弧率0.31〜0.70",
+    "needs_features": [
+     "innerClosed"
+    ]
    }
   ]
  },

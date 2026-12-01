@@ -1649,7 +1649,7 @@ function rgEstimateUnit(segs,texts,arcs,circs,curUnit,curScale,declaredUnit){
   /* 円の集まりだけが証拠の時は条件を強める（小さな円は単位の証拠として弱い）：
    * 6件以上そろい、直した図面が一辺4m以上ある時だけ信じる */
   if(win.anchors.door+win.anchors.win+win.anchors.dim===0&&(win.anchors.total<6||win.ext.max<4))return null;
-  const base=RG_UFS[declaredUnit]||RG_UFS[curUnit]||0.001;
+  const base=RG_UFS[declaredUnit]||0.001;  /* 単位が書いていない DXF は寸法の読み取り（dxf-dims）が mm として読むので、係数も mm 基準にする（kaku_generation で直した所の移植。今の読みが m の時、base が m（1）だと係数が1000倍ずれる） */
   return {coef:win.M/base,n:win.anchors.total,kinds:{door:win.anchors.door,win:win.anchors.win,circ:win.anchors.circ,dim:win.anchors.dim},from:curUnit,to:win.unit,scale:win.scale};
 }
 /* 床の目地・ハッチ：同じ長さ・同じ間隔で6本以上並んだ線 */

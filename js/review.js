@@ -159,6 +159,60 @@ export function carryFixtureDecisions(oldReview, oldFx, oldFurnVerdicts, newFx, 
   return out;
 }
 
+/* ---------- 過去の判定（チェックパック）との照合 ---------- */
+
+/* 家具側の過去判定の照合キー：外形（mmに丸め）だけ。辞書のカテゴリは「判定そのもの」
+ * で、辞書が育つと変わってしまう（例：三井屋 U5〜U7 は判定当時「小便器」、今は水栓の
+ * 特徴で「洗面器」と読まれる）ため、指紋（furnFingerprint）とは別に、物そのものを
+ * 指すキーとして外形だけを使う。一致の安全は「両側とも一意」の条件で守る */
+export function pastFurnKey(c) {
+  if (!c || !c.b || c.b.length < 4) return null;
+  return c.b.map(v => Math.round(v * 1000)).join('|');
+}
+
+/* 過去の判定（js/pastverdicts.js の一覧）と、今の読み取りの未判断の項目を照合する。
+ * pastList: [{ kind: 'fx'|'furn', fp, d: 'adopt'|'reject', t?, ref }]
+ *   fx の fp は fxFingerprint、furn の fp は pastFurnKey で作った物。
+ * fxItems: [{ k, fp }]、furnItems: [{ j, key, b, category }]
+ * 完全一致＋両側とも一意の時だけ決着させる。過去側で同じ指紋に違う判断が
+ * 2つある物、今の読み取りで同じ指紋が2件ある物は、どれのことか決められないので
+ * 自動にしない（読み直しの引き継ぎと同じ安全側の規律）。
+ * 戻り値: { fx: {k: {d, t, ref}}, furn: {j: {d, ref}}, adoptFurn: [{j, t, b, ref, category}] } */
+export function matchPastVerdicts(pastList, fxItems, furnItems) {
+  const out = { fx: {}, furn: {}, adoptFurn: [] };
+  const pastBy = (kind) => {
+    const m = new Map();
+    (pastList || []).filter(p => p && p.kind === kind && p.fp).forEach(p => {
+      if (!m.has(p.fp)) { m.set(p.fp, p); return; }
+      const q = m.get(p.fp);
+      if (q && (q.d !== p.d || (q.t || null) !== (p.t || null))) m.set(p.fp, null);   // 判断が割れている指紋は使わない
+    });
+    return m;
+  };
+  const uniq = (items, keyOf) => {
+    const m = new Map();
+    (items || []).forEach(it => { const fp = keyOf(it); if (!fp) return; if (!m.has(fp)) m.set(fp, []); m.get(fp).push(it); });
+    return m;
+  };
+  const pastFx = pastBy('fx'), pastFurn = pastBy('furn');
+  const curFx = uniq(fxItems, it => it.fp), curFurn = uniq(furnItems, it => it.key);
+  for (const [fp, p] of pastFx) {
+    if (!p) continue;
+    const cur = curFx.get(fp) || [];
+    if (cur.length !== 1) continue;
+    out.fx[cur[0].k] = { d: p.d, t: p.t || null, ref: p.ref || null };
+  }
+  for (const [fp, p] of pastFurn) {
+    if (!p) continue;
+    const cur = curFurn.get(fp) || [];
+    if (cur.length !== 1) continue;
+    const it = cur[0];
+    if (p.d === 'adopt') out.adoptFurn.push({ j: it.j, t: p.t, b: it.b, ref: p.ref || null, category: it.category || null });
+    else out.furn[it.j] = { d: 'reject', ref: p.ref || null };
+  }
+  return out;
+}
+
 /* ---------- 種類を変える候補（§2.2） ---------- */
 
 /* 候補の並び：辞書の1位・2位の種類 → 接戦の時は洗面器・手洗い → 残りの全種類。
@@ -219,9 +273,9 @@ function faceReason(f) {
  *   furn:     [{ j, b, category, score, second, secondScore, sizeVeto, decision }],
  *   faces:    [{ i, supp, judge, why, area, name, decision, off, inRoom }],
  *   fixNames: { type: 表示名 }, countableTypes: [明細に効く種類] }
- * 戻り値: { rows, remaining, done, counts: { fx, furn, face } }
+ * 戻り値: { rows, remaining, done, tiers: { money, later }, counts: { fx, furn, face } }
  *   rows: [{ type:'item', item } | { type:'group', ... }]（並び順どおり）
- *   item: { kind, key, state, title, reason, counter, b, area, sig, decision }
+ *   item: { kind, key, state, title, reason, counter, b, area, sig, decision, money }
  *   remaining: 未判断の件数（行数ではなく件数。束ねの中身も数える）
  *   done: 判断済みの一覧（取り消しのために出す） */
 export function buildReviewQueue(ctx) {
@@ -236,7 +290,7 @@ export function buildReviewQueue(ctx) {
     if (!st) continue;
     if (st === 'confirmed') continue;   // 確定の器具は自動採用（決め1=B）。キューには出ない
     items.push({
-      kind: 'fx', key: e.k, state: st, b: e.b || null,
+      kind: 'fx', key: e.k, state: st, b: e.b || null, money: true,
       title: `器具 ${fixNames[e.shown || e.t] || e.shown || e.t || '不明'}`,
       reason: fxReason(e, fixNames), counter: fxCounter(e),
       countable: countable.has(e.shown || e.t),
@@ -247,7 +301,7 @@ export function buildReviewQueue(ctx) {
   for (const e of (ctx && ctx.furn) || []) {
     if (e.decision) { done.push({ kind: 'furn', key: e.j, state: 'near', decision: e.decision, title: `家具の候補 ${e.category || ''}` }); continue; }
     items.push({
-      kind: 'furn', key: e.j, state: 'near', b: e.b || null,
+      kind: 'furn', key: e.j, state: 'near', b: e.b || null, money: true,
       title: `家具の中の候補 ${e.category || ''}`,
       reason: fxReason({ verdict: 'near', ...e }, fixNames), counter: fxCounter(e),
       countable: countable.has(CATEGORY_TYPE[e.category]),
@@ -263,7 +317,7 @@ export function buildReviewQueue(ctx) {
     if (!st) continue;
     if (!f.supp && st === 'confirmed') continue;   // 確定の区画は今までどおりタップで部屋にする（キューに出さない）
     items.push({
-      kind: 'face', key: f.i, state: st, b: f.b || null, area: f.area || 0, supp: !!f.supp,
+      kind: 'face', key: f.i, state: st, b: f.b || null, area: f.area || 0, supp: !!f.supp, money: false,
       title: f.name || (f.supp ? `補足区画 ${f.i}` : `区画 ${f.i}`),
       reason: faceReason(f), counter: (f.why || []).includes('ラベル帯') ? '表の一部かもしれません' : '',
       sig: ['face', st, f.supp ? 'supp' : 'eng', f.judge || '', (f.why || []).join('+')].join('|'),
@@ -289,6 +343,11 @@ export function buildReviewQueue(ctx) {
     rows,
     remaining: ordered.length,
     done,
+    /* 金額への効き方での内訳（未判断の件数）：money は器具・家具側の候補
+     * （採用・却下が明細の数を動かす）、later は区画（部屋にしない限り
+     * 見積は動かないので後回しにできる）。並びは元々お金の効く順なので、
+     * これは表示のグループ分けと件数の併記にだけ使う */
+    tiers: { money: fxItems.length, later: faceItems.length },
     counts: {
       fx: fxItems.filter(i => i.kind === 'fx').length,
       furn: fxItems.filter(i => i.kind === 'furn').length,

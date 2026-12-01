@@ -23,7 +23,8 @@
 * にあり、他の名前付きゾーンの面よりもその面に近い。壁掛け器具は壁際の帯に
 * 面が取れていないことがある（実測：大天の小便器は面から 0.16〜0.20m、
 * 他の名前付きゾーンまでは 1.5m 以上）ため、内包ではなく距離で見る。
-* 5. 既にある器具の箱の中心が入っていない（数え直しをしない）。
+* 5. 既にある器具の箱と、この中で先に上げた器具の箱の、どちらの向きにも中心が
+* 入っていない（数え直しをしない。同じ洗面器の重なったクラスタの二重昇格も防ぐ）。
 *
 * 次の全てを満たす物 → counter（洗面器）。
 * 1. 素の判定が「類似・小便器」で、寸法の安全弁 urinal-size が付いている
@@ -132,12 +133,18 @@ const [s, l] = sizeOf(x.b);
 return s >= SINK_SHORT[0] && s <= SINK_SHORT[1] && l >= SINK_LONG[0] && l <= SINK_LONG[1];
 });
 const out = [];
+/* 数え直しをしない（kaku_generation で直した所の移植）：もうある器具と、この中で先に上げた
+ * 器具の箱の、どちらの向きにも中心が入る物は上げない。先に上げた箱も taken に入れる
+ * （push 経由で上げる）ので、同じ洗面器の重なったクラスタが二重に上がらない */
+const taken = (fixtures || []).filter(f => f && f.b).map(f => f.b);
+const inBox = (b, x, y) => x >= Math.min(b[0], b[2]) && x <= Math.max(b[0], b[2]) && y >= Math.min(b[1], b[3]) && y <= Math.max(b[1], b[3]);
+const push = o => { out.push(o); taken.push(o.b); };
 (clusters || []).forEach((x, j) => {
 if (!x ||!x.b) return;
 const v = verdicts && verdicts[j];
 if (!v || v.mine) return;
 const cx = (x.b[0] + x.b[2]) / 2, cy = (x.b[1] + x.b[3]) / 2;
-if ((fixtures || []).some(f => f && f.b && cx >= f.b[0] && cx <= f.b[2] && cy >= f.b[1] && cy <= f.b[3])) return;
+if (taken.some(b => inBox(b, cx, cy) || inBox(x.b, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2))) return;
 let dWet = Infinity, dOther = Infinity, dYu = Infinity, dToilet = Infinity;
 const dists = () => {
 if (dWet!== Infinity ||!wetPolys.length &&!otherPolys.length &&!yuPolys.length) return;
@@ -151,7 +158,7 @@ if (v.verdict === 'hit' &&!v.sizeVeto) {
 const t = PROMOTE_CATS[v.category];
 if (t && x.arcShare!= null && x.arcShare <= ARC_MAX) {
 dists();
-if (dWet <= WET_DIST_MAX && dWet < dOther) { out.push({ j, b: x.b, t, category: v.category, score: v.score}); return;}
+if (dWet <= WET_DIST_MAX && dWet < dOther) { push({ j, b: x.b, t, category: v.category, score: v.score}); return;}
 }
 }
 /* 洗面器＝ボウルだけの円（sw.61） */
@@ -160,7 +167,7 @@ if (v.verdict === 'near' && v.category === '小便器' && v.sizeVeto === 'urinal
 const [s, l] = sizeOf(x.b);
 if (s >= BASIN_SIZE_MIN && l <= BASIN_SIZE_MAX && l - s <= BASIN_SIZE_DIFF) {
 dists();
-if (dWet <= WET_DIST_MAX && dWet < dOther) { out.push({ j, b: x.b, t: 'counter', category: '洗面器', score: v.score}); return;}
+if (dWet <= WET_DIST_MAX && dWet < dOther) { push({ j, b: x.b, t: 'counter', category: '洗面器', score: v.score}); return;}
 }
 }
 /* 洗面器＝水栓付き壁掛け（sw.66）：水栓の証拠分岐で決着した確定だけを上げる。
@@ -169,7 +176,7 @@ if (v.verdict === 'hit' && v.category === '洗面器' && v.faucet === true) {
 let dW = Infinity, dO = Infinity;
 for (const P of faucetWetPolys) dW = Math.min(dW, dPoly(cx, cy, P));
 for (const P of faucetOtherPolys) dO = Math.min(dO, dPoly(cx, cy, P));
-if (dW <= FAUCET_DIST_MAX && dW < dO) { out.push({ j, b: x.b, t: 'counter', category: '洗面器', score: v.score}); return;}
+if (dW <= FAUCET_DIST_MAX && dW < dO) { push({ j, b: x.b, t: 'counter', category: '洗面器', score: v.score}); return;}
 }
 /* 流し台＝読めない双子（sw.61） */
 if (sinkShape[j]) {
@@ -188,7 +195,7 @@ let dT = Infinity;
 for (const t of yuTexts) dT = Math.min(dT, Math.hypot(cx - t.x, cy - t.y));
 ok = dT <= YU_TEXT_MAX;
 }
-if (ok) out.push({ j, b: x.b, t: 'sink', category: '流し台', score: v.score});
+if (ok) push({ j, b: x.b, t: 'sink', category: '流し台', score: v.score});
 }
 }
 });

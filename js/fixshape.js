@@ -56,7 +56,9 @@ const cellKey = (x, y, c) => Math.floor(x / c) + ':' + Math.floor(y / c);
 /* segs: [[x1,y1,x2,y2], ...]（m）。器具の輪郭は、線のグループのON/OFFに関係なく
  * 図面の全線を渡すのが望ましい（器具レイヤーは区画探しのグループから外れて
  * いることがあり、plan.segs だけでは輪郭が無い図面がある。js/legacy.js の allSegs）。
- * 戻り値: { featuresFor(b) } — b は器具の外形 [x0,y0,x1,y1]（m） */
+ * 戻り値: { featuresFor(b), outlineFor(b) } — b は器具の外形 [x0,y0,x1,y1]（m）。
+ * outlineFor は受理した集まり（本体）の線そのものを返す（型の伝播
+ * js/fixpropagate.js が輪郭同士の照合に使う）。受理できなければ null */
 export function createShapeIndex(segs) {
   const S = (segs || []).filter(s => s && s.length >= 4 && (Math.abs(s[2] - s[0]) > 1e-9 || Math.abs(s[3] - s[1]) > 1e-9));
   const n = S.length;
@@ -82,7 +84,10 @@ export function createShapeIndex(segs) {
     return out;
   };
 
-  function featuresFor(b) {
+  /* 受理した集まり（本体）を選ぶ。featuresFor（特徴）と outlineFor（線そのもの）
+   * で共有する。戻り値: { c, tier, pool }（c.segs は S の添字の配列）。
+   * 受理できなければ null */
+  function pickComponent(b) {
     if (!b || b.length < 4) return null;
     const bx0 = Math.min(b[0], b[2]), bx1 = Math.max(b[0], b[2]);
     const by0 = Math.min(b[1], b[3]), by1 = Math.max(b[1], b[3]);
@@ -92,29 +97,6 @@ export function createShapeIndex(segs) {
     const core = inRange(bx0 - CORE_EXPAND, by0 - CORE_EXPAND, bx1 + CORE_EXPAND, by1 + CORE_EXPAND);
     if (core.length < MIN_SEGS) return null;
     const pool = inRange(bx0 - POOL_EXPAND, by0 - POOL_EXPAND, bx1 + POOL_EXPAND, by1 + POOL_EXPAND);
-
-    /* 端点のつながり（プールの中で数える。furndetect は図面全体で数えるが、
-     * 器具の輪郭の端点の相手は近くにしかいないので、結果はほぼ同じになる） */
-    const paired = new Set(); /* "segIdx*2+e" */
-    {
-      const grid = new Map();
-      for (const i of pool) {
-        const s = S[i];
-        [[s[0], s[1], 0], [s[2], s[3], 1]].forEach(([x, y, e]) => {
-          const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
-          for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
-            const arr = grid.get(gx + ':' + gy); if (!arr) continue;
-            for (const o of arr) {
-              const dx = o.x - x, dy = o.y - y;
-              if (dx * dx + dy * dy <= TOL * TOL) { paired.add(i * 2 + e); paired.add(o.seg * 2 + o.e); }
-            }
-          }
-          const k = cellKey(x, y, CELL);
-          let arr = grid.get(k); if (!arr) { arr = []; grid.set(k, arr); }
-          arr.push({ x, y, seg: i, e });
-        });
-      }
-    }
 
     /* コアの線を端点の近さでつなぐ（union-find） */
     const par = new Int32Array(core.length);
@@ -174,9 +156,38 @@ export function createShapeIndex(segs) {
       if (spill(c) <= SPILL2 && c.inLen >= totalInLen * DOM_SHARE && second <= c.inLen * DOM_RATIO) best = { c, tier: 2 };
     }
     if (!best) return null;
+    return { c: best.c, tier: best.tier, pool };
+  }
+
+  function featuresFor(b) {
+    const pk = pickComponent(b); if (!pk) return null;
+    const pool = pk.pool;
+
+    /* 端点のつながり（プールの中で数える。furndetect は図面全体で数えるが、
+     * 器具の輪郭の端点の相手は近くにしかいないので、結果はほぼ同じになる） */
+    const paired = new Set(); /* "segIdx*2+e" */
+    {
+      const grid = new Map();
+      for (const i of pool) {
+        const s = S[i];
+        [[s[0], s[1], 0], [s[2], s[3], 1]].forEach(([x, y, e]) => {
+          const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+          for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+            const arr = grid.get(gx + ':' + gy); if (!arr) continue;
+            for (const o of arr) {
+              const dx = o.x - x, dy = o.y - y;
+              if (dx * dx + dy * dy <= TOL * TOL) { paired.add(i * 2 + e); paired.add(o.seg * 2 + o.e); }
+            }
+          }
+          const k = cellKey(x, y, CELL);
+          let arr = grid.get(k); if (!arr) { arr = []; grid.set(k, arr); }
+          arr.push({ x, y, seg: i, e });
+        });
+      }
+    }
 
     /* 特徴を出す（furndetect と同じ定義） */
-    const c = best.c, member = new Set(c.segs);
+    const c = pk.c, member = new Set(c.segs);
     let len = 0, shortLen = 0, pairedN = 0;
     for (const i of c.segs) {
       len += segLen[i];
@@ -270,9 +281,16 @@ export function createShapeIndex(segs) {
       innerShapes: innerInfo.shapes,
       dividers: Math.min(99, dividers),
       tankBand,
-      n: c.segs.length, tier: best.tier,
+      n: c.segs.length, tier: pk.tier,
     };
   }
 
-  return { featuresFor };
+  /* 受理した集まり（本体）の線そのもの。型の伝播（js/fixpropagate.js）が
+   * 輪郭同士を照合するために使う。受理できなければ null */
+  function outlineFor(b) {
+    const pk = pickComponent(b); if (!pk) return null;
+    return pk.c.segs.map(i => S[i].slice());
+  }
+
+  return { featuresFor, outlineFor };
 }

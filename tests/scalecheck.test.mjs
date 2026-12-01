@@ -33,13 +33,33 @@ test('検証：寸法が無く証拠も無い図面は unverified（係数 1 は
   assert.match(sc.why, /寸法が書かれていない/);
 });
 
-test('検証：寸法が無くても、便器の大きさが実在帯なら verified（出どころは便器）', () => {
+test('検証：器具ラベルだけの便器標本では verified にならない（未検証）', () => {
+  /* 2026-12-01 変更：読み取りの器具ラベル（t='toilet'）は推定の材料にしない
+   * （椅子の背もたれ等が混ざるため）。寸法も無ければ未検証に倒れる */
   const toilet = { t: 'toilet', b: [0, 0, 0.4, 0.75] };   /* 長辺 750mm は実在帯 690〜800 の中 */
   const d = { plan: { faces: [] }, dims: [], fixtures: Array.from({ length: 6 }, () => ({ ...toilet })), furn: [] };
   const sc = scaleCheck(d);
-  assert.equal(sc.state, 'verified');
-  assert.equal(sc.source, 'symbols');
-  assert.equal(sc.coef, 1);
+  assert.equal(sc.state, 'unverified');
+  assert.equal(sc.autoCoef, null);
+});
+
+test('検証：便器の大きさからの推定（symbols）があっても verified にはしない', () => {
+  /* 形で確定したクラスタから推定そのものは立つ（symScaleFor は symbols を返す）が、
+   * 寸法の答え合わせが無い推定なので、表示の確定（verified）には使わない */
+  const cluster = long => ({ short: 380 + Math.round((long - 700) * 0.35), long, arcShare: 0.6, closed: true, dividers: 0 });
+  const d = { plan: { faces: [] }, dims: [], fixtures: [], furn: [700, 720, 750, 765, 780, 795].map(cluster) };
+  assert.equal(symScaleFor(d).source, 'symbols');
+  const sc = scaleCheck(d);
+  assert.equal(sc.state, 'unverified');
+  assert.equal(sc.source, null);
+  assert.equal(sc.autoCoef, null);
+});
+
+test('検証：推定だけが材料の時は、未検証の理由がその旨を言う', () => {
+  const d = { plan: { faces: [] }, dims: [{ type: 'radius', value: 100, p1: { x: 0, y: 0 }, p2: { x: 100, y: 0 } }], fixtures: [], furn: [], symScale: { factor: 1, source: 'symbols', n: 6, spread: 0 } };
+  const sc = scaleCheck(d);
+  assert.equal(sc.state, 'unverified');
+  assert.match(sc.why, /便器の大きさからの推定だけ/);
 });
 
 test('検証：寸法はあるが定義点が無い保存は unverified（読み直しを案内する理由）', () => {

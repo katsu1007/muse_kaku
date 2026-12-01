@@ -32,6 +32,19 @@ test('単位推定：m と書きながら cm の数字の図面は cm と推定�
   assert.equal(est.kinds.door, 10);
 });
 
+test('単位推定：単位が書いていない DXF で今の読みが m の時、係数の基準は mm（1000倍ずれない）', () => {
+  /* 宣言単位なし（declaredUnit=''）で m と読めた図面。cm への推定の係数は
+   * win.M（0.01）/ base（mm 基準 0.001）＝ 10。base が m（1）だと 0.01 になる（kaku_generation で直した所） */
+  const segs = [...room(1100, 700), doorLeaf(90), doorLeaf(90), doorLeaf(90), doorLeaf(90), doorLeaf(90)];
+  const arcs = [doorArc(80), doorArc(80), doorArc(70), doorArc(60), doorArc(80)];
+  const est = rgEstimateUnit(segs, [], arcs, [], 'm', 1, '');
+  assert.ok(est, '推定が返る');
+  assert.equal(est.to, 'cm');
+  assert.equal(est.coef, 10);
+  /* 宣言単位あり（m）の時は今まで通り */
+  assert.equal(rgEstimateUnit(segs, [], arcs, [], 'm', 1, 'm').coef, 0.01);
+});
+
 test('単位推定：証拠が割れている図面は推定しない（cm の円と dm のドアが競合）', () => {
   const segs = [...room(600, 450)];
   const arcs = [doorArc(8), doorArc(8), doorArc(8), doorArc(8)];        /* dm でだけ 0.8m */

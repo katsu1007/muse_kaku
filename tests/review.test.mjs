@@ -8,6 +8,7 @@ import {
   fxFingerprint, furnFingerprint, carryFixtureDecisions,
   withFxDecision, withFurnDecision, withFaceDecision,
   rejectedFxKeys, adoptedFxType, fxDecision, emptyReview,
+  pastFurnKey, matchPastVerdicts,
 } from '../js/review.js';
 
 const FN = { toilet: '便器', urinal: '小便器', counter: '洗面台', sink: '手洗器・流し', bath: '浴槽', kitchen: 'キッチン', other: '器具ではない' };
@@ -172,4 +173,71 @@ test('判断の記録：却下の集合と採用の種類が取れる。元は�
   assert.deepEqual([...rejectedFxKeys(r3)], []);
   const r4 = withFaceDecision(r3, 'p2', { d: 'adopt', at: 3 });
   assert.equal(r4.faces.p2.d, 'adopt');
+});
+
+/* ---------- 金額への効き方（実装1：直結する物を先に聞く） ---------- */
+test('キュー：器具と家具側の候補は金額に直結、区画は後回し可。内訳が返る', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE,
+    fixtures: [fxE(1), fxE(2, { verdict: 'unknown', shown: 'urinal' })],
+    faces: [faceE(3), faceE(4, { judge: 'room', why: ['ゾーン'] })],
+    furn: [{ j: 5, b: [0, 0, 1, 1], category: '小便器', score: 0.97 }],
+  });
+  assert.equal(q.tiers.money, 3);
+  assert.equal(q.tiers.later, 2);
+  const flat = q.rows.flatMap(r => r.type === 'item' ? [r.item] : r.items);
+  assert.deepEqual(flat.map(i => i.money), [true, true, true, false, false]);
+});
+
+/* ---------- 過去の判定（チェックパック）との照合（実装2） ---------- */
+test('過去判定のキー：家具側は外形だけで、辞書カテゴリの変化に左右されない', () => {
+  const c = { b: [1.0004, 2, 3, 4] };
+  assert.equal(pastFurnKey(c), '1000|2000|3000|4000');
+  assert.equal(pastFurnKey({}), null);
+});
+
+test('過去判定：器具は指紋の完全一致だけが決着する（採用・却下）', () => {
+  const fpA = fxFingerprint({ b: [0, 0, 1, 1], t: 'counter', src: 'rescue' });
+  const fpB = fxFingerprint({ b: [5, 5, 6, 6], t: 'toilet', src: 'engine' });
+  const past = [
+    { kind: 'fx', fp: fpA, d: 'adopt', t: 'toilet', ref: 'sample5-F6' },
+    { kind: 'fx', fp: fpB, d: 'reject', ref: 'sample5-F0' },
+    { kind: 'fx', fp: 'no-such', d: 'adopt', t: 'toilet', ref: 'x' },
+  ];
+  const m = matchPastVerdicts(past, [{ k: 3, fp: fpA }, { k: 4, fp: fpB }, { k: 5, fp: 'other' }], []);
+  assert.deepEqual(m.fx[3], { d: 'adopt', t: 'toilet', ref: 'sample5-F6' });
+  assert.deepEqual(m.fx[4], { d: 'reject', t: null, ref: 'sample5-F0' });
+  assert.equal(m.fx[5], undefined);
+});
+
+test('過去判定：同じ指紋が今の読み取りに2件あれば自動にしない。過去側で判断が割れても自動にしない', () => {
+  const fp = fxFingerprint({ b: [0, 0, 1, 1], t: 'counter', src: 'rescue' });
+  const dup = matchPastVerdicts([{ kind: 'fx', fp, d: 'adopt', t: 'toilet', ref: 'a' }], [{ k: 1, fp }, { k: 2, fp }], []);
+  assert.deepEqual(dup.fx, {});
+  const conflict = matchPastVerdicts([
+    { kind: 'fx', fp, d: 'adopt', t: 'toilet', ref: 'a' },
+    { kind: 'fx', fp, d: 'reject', ref: 'b' },
+  ], [{ k: 1, fp }], []);
+  assert.deepEqual(conflict.fx, {});
+});
+
+test('過去判定：家具側の採用は器具として足す指示に、却下は候補の却下になる', () => {
+  const key = pastFurnKey({ b: [0, 0, 0.5, 0.4] });
+  const past = [
+    { kind: 'furn', fp: key, d: 'adopt', t: 'counter', ref: 'sample5-U5' },
+    { kind: 'furn', fp: pastFurnKey({ b: [9, 9, 9.3, 11.5] }), d: 'reject', ref: 'チェックパック6 #9' },
+  ];
+  const m = matchPastVerdicts(past, [], [
+    { j: 5, key, b: [0, 0, 0.5, 0.4], category: '洗面器' },
+    { j: 8, key: pastFurnKey({ b: [9, 9, 9.3, 11.5] }), b: [9, 9, 9.3, 11.5], category: 'アコーディオンドア' },
+  ]);
+  assert.deepEqual(m.adoptFurn, [{ j: 5, t: 'counter', b: [0, 0, 0.5, 0.4], ref: 'sample5-U5', category: '洗面器' }]);
+  assert.deepEqual(m.furn[8], { d: 'reject', ref: 'チェックパック6 #9' });
+});
+
+test('過去判定：器具と家具側でキーの形が違えば混ざらない', () => {
+  const fpFx = fxFingerprint({ b: [0, 0, 1, 1], t: 'counter', src: 'rescue' });
+  const m = matchPastVerdicts([{ kind: 'furn', fp: fpFx, d: 'reject', ref: 'x' }], [{ k: 1, fp: fpFx }], []);
+  assert.deepEqual(m.fx, {});
+  assert.deepEqual(m.furn, {});
 });

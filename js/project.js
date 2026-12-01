@@ -16,6 +16,7 @@ import { rescueFixtures, mergeFixtures } from './fixrescue.js';
 import { promoteFixtures } from './fixpromote.js';
 import { applyEdgeFix, revertEdgeFix } from './facerepair.js';
 import { createShapeIndex } from './fixshape.js';
+import { planPropagation, outlinePoints } from './fixpropagate.js';
 import { judgeRooms, ROOM_JUDGE } from './roomjudge.js';
 import { computeZones, splitFacesByLine, detectTableAreas } from './zones.js';
 import { supplementFaces, polygonizeFaces, segsWithoutClusters } from './polygonize.js';
@@ -25,7 +26,8 @@ import { correctFixtureTypes } from './typefix.js';
 import { analyzeHangWalls } from './hangwall.js';
 import { detectOpenings } from './openings.js';
 import { countElectrical, ELEC_KIND_LABEL } from './eleccount.js';
-import { buildReviewQueue, fixtureState, typeCandidates, carryFixtureDecisions, fxFingerprint, furnFingerprint, withFxDecision, withFurnDecision, withFaceDecision, fxDecision, furnDecision, faceDecision, rejectedFxKeys, CATEGORY_TYPE } from './review.js';
+import { buildReviewQueue, fixtureState, typeCandidates, carryFixtureDecisions, fxFingerprint, furnFingerprint, withFxDecision, withFurnDecision, withFaceDecision, fxDecision, furnDecision, faceDecision, rejectedFxKeys, CATEGORY_TYPE, matchPastVerdicts, pastFurnKey } from './review.js';
+import { PAST_VERDICTS } from './pastverdicts.js';
 import { USES, DEF_LM, needCount, pitchFor, luxOf, wirePlan, cableQty, pip, polyD } from './lighting.js';
 /* iPhone・iPad では、選べるファイルの種類を絞ると .jww・.jwc・.dxf が灰色になって選べない（iPhone がこの拡張子を知らないため）。
    なので iPhone・iPad では絞らない。何を選んでも、読み込む時に拡張子で見分けるので困らない */
@@ -818,6 +820,135 @@ function reviewQueueOf(p) {
   return q;
 }
 
+/* 過去の判定（チェックパック）による自動決着：村中さんがチェックパックで確定した物
+ * （js/pastverdicts.js）と形の指紋が完全一致した未判断の項目は、聞かずに判断済みに
+ * する。決着は必ず drawing.review に auto:'checkpack' として残し、確認リストの
+ * 判断済み一覧に「過去の判定で自動」と出す（黙って確定にはしない）。一致の規律は
+ * js/review.js の matchPastVerdicts（完全一致＋両側とも一意だけ）。
+ * 対象は確認リストに出る物だけ（器具は類似・要確認、家具側は辞書が類似・検出の物）。
+ * 読み込み（読み直し含む）の時に1回だけ効かせる。適用した件数を返す */
+function applyPastVerdicts(p) {
+  const d = p.drawing; if (!d || !d.plan) return 0;
+  const list = PAST_VERDICTS[d.fileName]; if (!list || !list.length) return 0;
+  const R = d.review || {};
+  const ctx = reviewCtx(p); if (!ctx) return 0;
+  const fxItems = [];
+  ctx.fixtures.forEach(e => {
+    if (e.decision) return;
+    const st = fixtureState(e);
+    if (st !== 'near' && st !== 'check') return;
+    const x = (d.fixtures || [])[e.k]; if (!x) return;
+    /* 出どころが空の器具は、過去判定の記録（gt）が 'engine' で残っているため、
+     * 照合のときだけ 'engine' として指紋を作る（アプリ内の指紋の作り方は変えない） */
+    const fp = fxFingerprint(x.src ? x : { ...x, src: 'engine' }); if (fp) fxItems.push({ k: e.k, fp });
+  });
+  const furnItems = [];
+  symList(d).filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category)).forEach(s => {
+    const j = s.k - 10000;
+    if (furnDecision(R, j)) return;
+    const key = pastFurnKey(s); if (key) furnItems.push({ j, key, b: s.b, category: s.category });
+  });
+  if (!fxItems.length && !furnItems.length) return 0;
+  const m = matchPastVerdicts(list, fxItems, furnItems);
+  let n = 0; const now = Date.now();
+  Object.entries(m.fx).forEach(([k, v]) => {
+    const x = (d.fixtures || [])[+k]; if (!x) return;
+    d.review = withFxDecision(d.review, +k, { d: v.d, ...(v.t ? { t: v.t } : {}), at: now, auto: 'checkpack', ref: v.ref, fp: fxFingerprint(x) });
+    n++;
+  });
+  m.adoptFurn.forEach(af => {
+    const c = (d.furn || [])[af.j]; if (!c) return;
+    d.review = withFurnDecision(d.review, af.j, { d: 'adopt', t: af.t, at: now, auto: 'checkpack', ref: af.ref, fp: furnFingerprint(c, af.category) });
+    if (!((d.fixtures || []).some(x => x && x.src === 'review' && x.fromFurn === af.j))) {
+      d.fixtures = [...(d.fixtures || []), { b: af.b, t: af.t, src: 'review', fromFurn: af.j, edited: true }];
+    }
+    n++;
+  });
+  const catByJ = new Map(furnItems.map(it => [it.j, it.category]));
+  Object.entries(m.furn).forEach(([j, v]) => {
+    const c = (d.furn || [])[+j]; if (!c) return;
+    d.review = withFurnDecision(d.review, +j, { d: 'reject', at: now, auto: 'checkpack', ref: v.ref, fp: furnFingerprint(c, catByJ.get(+j) || null) });
+    n++;
+  });
+  return n;
+}
+
+/* 型の伝播（js/fixpropagate.js）：辞書の形証拠で確定した器具・人の判定で確定した
+ * 器具と同じブロックの複製（回転・鏡像・縮尺違い）を、輪郭の照合で拾って判断済みに
+ * する。決着は drawing.review に auto:'template' として残し、確認リストの判断済み
+ * 一覧に「型の伝播で自動」と出す（取り消せる）。家族を跨いだ一般化には使わない
+ * （スパイクの結論。規律と根拠は js/fixpropagate.js の頭注）。
+ * 伝播元：形の証拠で確定した器具（fixtureState が confirmed で、辞書カテゴリが
+ * 器具の種類に移せる物）と、判定済みの器具（チェックパックの自動決着を含む）。
+ * 家具側の確定は競合（マージンの相手）にだけ使う。伝播先：未判断で類似・要確認の
+ * 器具と、確認リストに出る家具側の候補。過去の判定の自動決着の後に1回だけ効かせる。
+ * poolSegs は形の特徴と同じ線プール（全線。無ければ plan の線）。適用件数を返す */
+function applyTemplatePropagation(p, poolSegs) {
+  const d = p.drawing; if (!d || !d.plan) return 0;
+  const ctx = reviewCtx(p); if (!ctx) return 0;
+  const S = symList(d);
+  const sByK = new Map(S.filter(s => !s.furn).map(s => [s.k, s]));
+  const idx = createShapeIndex((poolSegs && poolSegs.length) ? poolSegs : [...(d.plan.segs || []), ...(d.plan.dsegs || [])]);
+  const ptsCache = new Map();
+  const ptsOf = b => {
+    const key = b.map(v => Math.round(v * 1000)).join('|');
+    if (!ptsCache.has(key)) {
+      let pts = null;
+      try { const segs = idx.outlineFor(b); if (segs) pts = outlinePoints(segs); } catch (e) { pts = null; }
+      ptsCache.set(key, pts);
+    }
+    return ptsCache.get(key);
+  };
+  const sources = [], targets = [];
+  ctx.fixtures.forEach(e => {
+    const x = (d.fixtures || [])[e.k]; if (!x || !x.b) return;
+    if (e.decision && e.decision.d === 'reject') return;
+    let type = null;
+    if (e.decision && e.decision.d === 'adopt' && e.decision.t) type = e.decision.t;   // 人の判定（自動決着を含む）
+    else if (x.edited && x.t) type = x.t;                                              // 人が置いた・直した器具
+    else if (!e.decision && fixtureState(e) === 'confirmed') { const s = sByK.get(e.k); type = (s && CATEGORY_TYPE[s.category]) || null; }
+    if (type) { const pts = ptsOf(x.b); if (pts) sources.push({ id: 'fx' + e.k, key: e.k, type, pts, adoptable: true }); return; }
+    if (!e.decision) {
+      const st = fixtureState(e);
+      if (st === 'near' || st === 'check') { const pts = ptsOf(x.b); if (pts) targets.push({ id: 'fx' + e.k, key: e.k, kind: 'fx', pts }); }
+    }
+  });
+  /* 競合：家具側で辞書が確定した物（伝播元にはしない） */
+  S.filter(s => s.furn && s.verdict === 'hit').forEach(s => {
+    const pts = ptsOf(s.b);
+    if (pts) sources.push({ id: 'furn' + (s.k - 10000), type: 'furn:' + (s.category || ''), pts, adoptable: false });
+  });
+  /* 家具側の伝播先：確認リストに出る候補 */
+  ctx.furn.forEach(e => {
+    if (e.decision) return;
+    const c = (d.furn || [])[e.j]; if (!c || !c.b) return;
+    const pts = ptsOf(c.b);
+    if (pts) targets.push({ id: 'furn' + e.j, key: e.j, kind: 'furn', pts });
+  });
+  if (!sources.some(s => s.adoptable) || !targets.length) return 0;
+  const plan = planPropagation({ sources, targets });
+  let n = 0; const now = Date.now();
+  const srcRef = id => id.startsWith('fx') ? 'F' + id.slice(2) : 'U' + id.slice(4);
+  const byId = new Map(targets.map(t => [t.id, t]));
+  for (const hit of plan) {
+    const t = byId.get(hit.id); if (!t) continue;
+    if (t.kind === 'fx') {
+      const x = (d.fixtures || [])[t.key]; if (!x) continue;
+      d.review = withFxDecision(d.review, t.key, { d: 'adopt', t: hit.type, at: now, auto: 'template', ref: srcRef(hit.srcId), fp: fxFingerprint(x), dist: hit.dist });
+      n++;
+    } else {
+      const c = (d.furn || [])[t.key]; if (!c) continue;
+      const cat = (ctx.furn.find(e => e.j === t.key) || {}).category || null;
+      d.review = withFurnDecision(d.review, t.key, { d: 'adopt', t: hit.type, at: now, auto: 'template', ref: srcRef(hit.srcId), fp: furnFingerprint(c, cat), dist: hit.dist });
+      if (!((d.fixtures || []).some(x => x && x.src === 'review' && x.fromFurn === t.key))) {
+        d.fixtures = [...(d.fixtures || []), { b: c.b, t: hit.type, src: 'review', fromFurn: t.key, edited: true }];
+      }
+      n++;
+    }
+  }
+  return n;
+}
+
 /* 根拠ボード（js/docs.js）から読む確認の残り件数 */
 export function reviewSummaryOf(p) {
   const q = reviewQueueOf(p); if (!q) return null;
@@ -845,7 +976,7 @@ function reviewBlock(p) {
   const rowHtml = it => `<div class="row" style="gap:6px;align-items:flex-start;margin-top:6px">
       <button class="btn sm" data-rv-act="zoom" data-rv-kind="${it.kind}" data-rv-key="${it.key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${pill(it.state)}<span style="flex:1"><b>${esc(it.title)}</b><br><span class="muted">${esc(it.reason)}</span>${it.counter ? `<br><span style="color:var(--warn)">${esc(it.counter)}</span>` : ''}</span></button>
       <span class="row" style="gap:4px;flex:none">${acts(it)}</span></div>`;
-  const rowsHtml = q.rows.map(rw => {
+  const rowStr = rw => {
     if (rw.type === 'item') return rowHtml(rw.item);
     const keys = rw.items.map(i => i.key).join(',');
     const open = rvOpenSigs.has(rw.sig);
@@ -856,11 +987,20 @@ function reviewBlock(p) {
         ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="face" data-rv-keys="${keys}">まとめて部屋にする</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="face" data-rv-keys="${keys}">まとめて却下</button>`
         : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`}</span></div>
       ${open ? rw.items.map(rowHtml).join('') : ''}</div>`;
-  }).join('');
-  const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span><span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" data-rv-key="${dn.key}">取り消す</button></div>`).join('')}</div>` : '';
+  };
+  /* 金額に直結する物（器具・家具側の候補）を先に、区画（部屋にしない限り見積が
+   * 動かない物）を後ろに分けて出す。並びそのものはキュー側で元々この順なので、
+   * ここでは見出しと境目を付けるだけ（判定は変えない） */
+  const kindOf = rw => rw.type === 'group' ? rw.kind : rw.item.kind;
+  const moneyRows = q.rows.filter(rw => kindOf(rw) !== 'face');
+  const faceRows = q.rows.filter(rw => kindOf(rw) === 'face');
+  const moneyHtml = moneyRows.length ? `<div class="small" style="margin-top:10px"><b>金額に直結する確認</b> <span class="muted">採用・却下で見積の数が動きます</span></div>${moneyRows.map(rowStr).join('')}` : '';
+  const faceHtml = faceRows.length ? `<div class="small" style="margin-top:10px"><b>区画の確認</b> <span class="muted">部屋にしない限り見積は動きません。後回しにできます</span></div>${faceRows.map(rowStr).join('')}` : '';
+  const moneyN = (q.tiers ? q.tiers.money : 0) + (scalePending ? 1 : 0);
+  const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span>${dn.decision.auto ? `<span class="pill info">${dn.decision.auto === 'template' ? '型の伝播で自動' : '過去の判定で自動'}</span>` : ''}<span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" data-rv-key="${dn.key}">取り消す</button></div>`).join('')}</div>` : '';
   return `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">確認</b>
-    ${remaining ? `<span class="pill warn">残り ${remaining} 件</span><span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
-    ${scaleRow}${hangRows}${openRows}${elecRows}${rowsHtml}${doneHtml}</div>`;
+    ${remaining ? `<span class="pill warn">残り ${remaining} 件</span>${moneyN > 0 && moneyN < remaining ? `<span class="pill">金額に直結 ${moneyN} 件</span>` : ''}<span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
+    ${scaleRow}${hangRows}${openRows}${elecRows}${moneyHtml}${faceHtml}${doneHtml}</div>`;
 }
 
 function dimSummary(d) {
@@ -1926,6 +2066,14 @@ function stepRooms(ctx) {
           }
           if (Object.keys(R.fx).length || Object.keys(R.furn).length || (R.promoted && R.promoted.length)) p.drawing.review = R;
         } catch (e2) { console.warn('確認の判断の引き継ぎに失敗', e2); } }
+        /* 過去の判定（チェックパック）による自動決着：引き継ぎで判断が付かなかった
+         * 物のうち、チェックパックで村中さんが確定した物と指紋が完全一致した物を
+         * 判断済みにする（drawing.review に auto:'checkpack' で残る） */
+        if (cad) { try { applyPastVerdicts(p); } catch (e2) { console.warn('過去の判定の自動決着に失敗', e2); } }
+        /* 型の伝播（js/fixpropagate.js）：確定した器具と同じブロックの複製を
+         * 輪郭の照合で拾って判断済みにする（drawing.review に auto:'template' で残る）。
+         * 過去の判定の自動決着で確定した器具が伝播元になるので、その後に置く */
+        if (cad) { try { const pool = (res.allSegs && res.allSegs.length) ? res.allSegs : [...(res.plan.segs || []), ...(res.plan.dsegs || [])]; applyTemplatePropagation(p, pool); } catch (e2) { console.warn('型の伝播に失敗', e2); } }
         if (cad && res.v2) { try { const P2 = { faces: res.v2.faces }; orderFacesOf(P2);
           /* 扉の無い開口は「区画の辺に壁の線が無い所」で決めるので、区画の形が壁の線に沿っていないと、辺のほとんどが開口になる。
            * 開口が周りの3割以上になる区画は、形が合っていないと見て、扉の無い開口を引かない（分からない物を引かない。ドアは残す） */
@@ -1939,7 +2087,7 @@ function stepRooms(ctx) {
             for (let t = 1; t < 8; t++) { const y = ya + (yb - ya) * t / 8, xs = []; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y)) xs.push(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])); }
               xs.sort((u, v) => u - v); for (let k = 0; k + 1 < xs.length; k += 2) if (xs[k + 1] - xs[k] > bw) { bw = xs[k + 1] - xs[k]; best = [(xs[k] + xs[k + 1]) / 2, y]; } }
             return best || [P[0][0], P[0][1]]; };
-          let same = 0; const V1 = res.plan.faces || [], O1 = res.open || {}, used = new Set();
+          let same = 0; const V1 = res.plan.faces || [], O1 = p.drawing.open || res.open || {}, used = new Set();   // 開口の検出（openings）で足した分も入った方（kaku_generation で直した所の移植。res.open だと重ね開口の分が落ちる）
           P2.faces.forEach(f2 => { if (!f2.poly || f2.poly.length < 3) return;
             const q2 = inPt(f2.poly), f1 = V1.find(o => { if (used.has(o.i) || !o.poly || o.poly.length < 3 || Math.abs(o.area - f2.area) > Math.max(o.area, f2.area) * 0.05) return false; const q1 = inPt(o.poly); return pip(q1[0], q1[1], f2.poly) && pip(q2[0], q2[1], o.poly); });
             if (!f1) return; used.add(f1.i); same++;

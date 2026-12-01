@@ -220,3 +220,17 @@ test('便所の名前のゾーンでも水栓付き洗面器は上がる（鍵�
   assert.equal(out.length, 1);
   assert.equal(out[0].t, 'counter');
 });
+
+/* ---- kaku_generation からの移植（2026-12-01）：先に上げた箱も taken に入れる ---- */
+test('水栓付き洗面器：同じ洗面器の重なったクラスタは二重に上がらない', () => {
+  /* ボウル＋水栓の2つのクラスタ（中心が 5cm だけずれた同じ洗面器） */
+  const out = runFb([faucetBasin(-0.6, 1.5), faucetBasin(-0.55, 1.5)], [faucetVerdict(), faucetVerdict()]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].j, 0);
+});
+
+test('既にある器具の中心がクラスタの箱の中にある物も上げない（逆向きの数え直し）', () => {
+  const big = { b: [1.0, 1.0, 2.0, 2.0], arcShare: 0.33 };
+  const out = run([big], [hit()], { fixtures: [{ b: [1.1, 1.1, 1.3, 1.3], t: 'counter' }] });
+  assert.equal(out.length, 0);
+});

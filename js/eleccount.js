@@ -242,7 +242,7 @@ export function countElectrical({ lyrStats = [], lyrSegs = [], texts = [], sheet
   }
   const totStats = (lyrStats || []).reduce((s, x) => s + (x.n || 0), 0);
   const elecStats = (lyrStats || []).filter(x => ELEC_LAYER_RE.test(x.layer || '')).reduce((s, x) => s + (x.n || 0), 0);
-  const items = [], activeRegions = [];
+  const items = [], activeRegions = [], titleOnly = [];   // titleOnly：題は電気の図だが数える線が無い面（数えられない時に場所へ飛べるように）
   let anyTitle = false, anyElecSegs = false;
   for (const r of regions) {
     const rTexts = texts.filter(t => inBox(t.x, t.y, r.box, 0.5));
@@ -260,7 +260,7 @@ export function countElectrical({ lyrStats = [], lyrSegs = [], texts = [], sheet
     } else if (regions.length === 1 && totStats > 0) share = elecStats / totStats;
     const dominant = share != null && share >= 0.5 && rSegs.length >= 20;
     if (!titleHit && !dominant) continue;
-    if (!rSegs.length) continue; /* 電気の図らしいが、数える線が無い面は下で unable 扱い */
+    if (!rSegs.length) { titleOnly.push({ title: r.title || '', why: '図の題', cx: q3((r.box[0] + r.box[2]) / 2), cy: q3((r.box[1] + r.box[3]) / 2) }); continue; } /* 電気の図らしいが、数える線が無い面は下で unable 扱い */
     activeRegions.push({ title: r.title || '', why: titleHit ? '図の題' : '電気レイヤーが過半数', cx: q3((r.box[0] + r.box[2]) / 2), cy: q3((r.box[1] + r.box[3]) / 2) });
     items.push(...countInRegion({ segs: rSegs, texts: rTexts }));
   }
@@ -279,6 +279,6 @@ export function countElectrical({ lyrStats = [], lyrSegs = [], texts = [], sheet
     active: sorted.length > 0 || activeRegions.length > 0,
     unable,
     why: unable ? '電気の図のようですが、電気のレイヤーが特定できず数えられませんでした' : '',
-    regions: activeRegions, items: sorted, counts,
+    regions: unable ? titleOnly : activeRegions, items: sorted, counts,
   };
 }
