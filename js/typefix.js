@@ -28,6 +28,14 @@
  *             ルール6「ボウル数」の材料。無い時はルール6は発火しない）
  *   segs:     図面の線 [[x1,y1,x2,y2], ...]（m、任意。ルール7「タンク帯」の材料。
  *             線が足りない器具は「判定不能」としてルール7は発火しない）
+ *   colSegs:  図面の線（ルール16「植木」・ルール19「排水口」の材料。任意）
+ *   roomFaces: 部屋の面 [{ poly, area, name }]（任意。ルール17「部屋の外」・
+ *             ルール19の材料。無い時は発火しない）
+ *   words:    つないだ言葉 [{ t, x, y }]（任意。ルール15・17・19の水まわりの裏付け）
+ *   bowlKnown: 器具のどれかに内側の形（sf）が付いているか（ルール17の洗面台・
+ *             手洗器の判定に使う）
+ * ルール14〜19 は kaku_generation からの取り込み（2026-12-02、村中さんの承認。
+ * 実在確認と前後比較は ~/workspace/kaku/work/CLAUDE_PORTS_2026-12-02.md）
  * 戻り: fixtures と同じ並びで、補正なしは null、ありは
  *   { shown, rule, reason, confirm }
  *   shown: 表示する種類（'toilet' 等）。confirm のみの時は null（種類は元のまま）
@@ -46,6 +54,78 @@ const BATH_LONG = [830, 1800];
 
 const WET_TEXT = /トイレ|便所|洗面|浴室|脱衣/;
 const BATH_TEXT = /浴|風呂|バス|シャワー/;
+/* ルール14〜19（kaku_generation からの取り込み・2026-12-02）で使う材料 */
+const BASIN_ASK_LONG = 400;   /* この長さ以上の手洗器・流しは、洗面台か手洗器かを人に聞く */
+const OBJ_TEXT = /冷蔵|^冷$|ダスト|ゴミ|ごみ|ハンガー|書棚|本棚|^WR$|ロッカー|TEL台|電話台|コピー|複合機|傘立|下駄箱|靴箱|自販機|自動販売機|^P\.?S$|パイプスペース|竪樋|縦樋/;
+const FIX_NAME_TEXT = /便器|洗面|手洗|流し|^SK$|浴|シンク|水栓/;
+const LABEL_TYPES = new Set(['toilet', 'urinal', 'counter', 'sink', 'slop', 'trough', 'bath', 'kitchen']);
+const LEAF_TYPES = new Set(['counter', 'sink']);
+const OUTSIDE_TYPES = new Set(['toilet', 'counter', 'sink']);
+const KITCHEN_WET_TEXT = /流し|シンク|キッチン|給湯|湯沸/;
+
+/* 植木の見分け（ルール16）の材料：器具の箱の中の斜めの線どうしが、何か所で交わっているかを返す関数を作る。
+ * 植木の葉は短い斜めの線が四方に重なって描かれ、交わりが何十〜何百か所になる。本物の器具の曲線（鉢や便座の
+ * ふち）はほとんど交わらない。斜めの線を 1m のマス目に分けて覚える（線の配列ごとに作り直さない） */
+const leafCache = new WeakMap();
+export function leafCrossings(segs, f = 1) {
+  if (!segs || !segs.length) return () => 0;
+  let c = leafCache.get(segs);
+  if (!c || c.f !== f) {
+    const cell = 1 * f, grid = new Map(), ax = 0.005 * f;
+    segs.forEach(s => { if (!s || s.length < 4) return; const dx = Math.abs(s[2] - s[0]), dy = Math.abs(s[3] - s[1]); if (dx <= ax || dy <= ax || Math.hypot(dx, dy) > 1.5 * f) return;
+      const k = Math.floor((s[0] + s[2]) / 2 / cell) + ',' + Math.floor((s[1] + s[3]) / 2 / cell); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(s); });
+    c = { f, cell, grid }; leafCache.set(segs, c);
+  }
+  const X = (p, q) => { const d1 = (q[2] - q[0]) * (p[1] - q[1]) - (q[3] - q[1]) * (p[0] - q[0]), d2 = (q[2] - q[0]) * (p[3] - q[1]) - (q[3] - q[1]) * (p[2] - q[0]),
+    d3 = (p[2] - p[0]) * (q[1] - p[1]) - (p[3] - p[1]) * (q[0] - p[0]), d4 = (p[2] - p[0]) * (q[3] - p[1]) - (p[3] - p[1]) * (q[2] - p[0]); return d1 * d2 < 0 && d3 * d4 < 0; };
+  return (b, cap = 60) => { if (!b) return 0; const m = 0.02 * f, x0 = Math.min(b[0], b[2]) - m, x1 = Math.max(b[0], b[2]) + m, y0 = Math.min(b[1], b[3]) - m, y1 = Math.max(b[1], b[3]) + m;
+    const L = [];
+    for (let i = Math.floor(x0 / c.cell) - 1; i <= Math.floor(x1 / c.cell) + 1; i++) for (let j = Math.floor(y0 / c.cell) - 1; j <= Math.floor(y1 / c.cell) + 1; j++)
+      (c.grid.get(i + ',' + j) || []).forEach(s => { if (Math.min(s[0], s[2]) >= x0 && Math.max(s[0], s[2]) <= x1 && Math.min(s[1], s[3]) >= y0 && Math.max(s[1], s[3]) <= y1) L.push(s); });
+    let n = 0; for (let i = 0; i < L.length && n < cap; i++) for (let j = i + 1; j < L.length && n < cap; j++) if (X(L[i], L[j])) n++;
+    return n; };
+}
+
+/* SK の排水口の丸（ルール19）の材料：中心から半径 1.5〜6cm に、2cm 未満の微小線がいくつあるかを返す関数を作る。
+ * 微小線を 20cm のマスに分けて覚える。線が無い時は「数えられない」(null) を返す関数になる */
+const drainCache = new WeakMap();
+export function drainCounter(segs, f = 1) {
+  if (!segs || !segs.length) return () => null;
+  const cell = 0.2 * f;   /* マスの大きさも倍率に合わせる（探す半径が倍率で変わるので） */
+  let g = drainCache.get(segs); if (g && g.f !== f) g = null;
+  if (!g) {
+    g = new Map(); g.f = f;
+    for (const s of segs) {
+      if (!s || s.length < 4) continue;
+      if (Math.hypot(s[2] - s[0], s[3] - s[1]) >= 0.02 * f) continue;
+      const mx = (s[0] + s[2]) / 2, my = (s[1] + s[3]) / 2, k = Math.floor(mx / cell) + ':' + Math.floor(my / cell);
+      let a = g.get(k); if (!a) { a = []; g.set(k, a); } a.push([mx, my]);
+    }
+    drainCache.set(segs, g);
+  }
+  return c => {
+    const gx = Math.floor(c[0] / cell), gy = Math.floor(c[1] / cell); let n = 0;
+    for (let i = gx - 1; i <= gx + 1; i++) for (let j = gy - 1; j <= gy + 1; j++) for (const [x, y] of g.get(i + ':' + j) || []) {
+      const r = Math.hypot(x - c[0], y - c[1]); if (r >= 0.015 * f && r <= 0.06 * f) n++;
+    }
+    return n;
+  };
+}
+
+const pipIn = (P, x, y) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if (((a[1] > y) !== (b[1] > y)) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+
+/* 大きな面が、小さい面を何枚も飲み込んでいるか（部屋ではない大きな面の印） */
+function wrapsMany(f, faces) {
+  if (!f || !f.poly || !(f.area > 0)) return false;
+  let inside = 0, area = 0;
+  for (const o of faces || []) {
+    if (!o || o === f || !o.poly || !(o.area > 0)) continue;
+    const cx = isFinite(o.cx) ? o.cx : o.poly.reduce((s, p) => s + p[0], 0) / o.poly.length;
+    const cy = isFinite(o.cy) ? o.cy : o.poly.reduce((s, p) => s + p[1], 0) / o.poly.length;
+    if (pipIn(f.poly, cx, cy)) { inside++; area += o.area; }
+  }
+  return inside >= 4 || (inside >= 2 && area >= f.area * 0.5);
+}
 
 /* 図面に浴室・風呂の文脈があるか（文字とゾーン名だけを見る） */
 export function hasBathContext(texts = [], zoneNames = []) {
@@ -178,12 +258,12 @@ export function hasTankBand(b, segs) {
   return false;
 }
 
-export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], zoneNames = [], scale = 1, faces = null, segs = null } = {}) {
+export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], zoneNames = [], scale = 1, faces = null, segs = null, colSegs = null, roomFaces = null, words = null, bowlKnown = false } = {}) {
   const f = Number(scale) > 0 ? Number(scale) : 1;
   const F = (fixtures || []).map((x, i) => {
     if (!x || !x.b) return null;
     const w = Math.abs(x.b[2] - x.b[0]) * 1000 / f, h = Math.abs(x.b[3] - x.b[1]) * 1000 / f;
-    return { i, t: x.t, b: x.b, edited: !!x.edited, c: ctr(x.b), short: Math.min(w, h), long: Math.max(w, h), v: verdicts[i] || null };
+    return { i, t: x.t, b: x.b, edited: !!x.edited, how: !!x.how, bowl: !!(x.sf && x.sf.innerClosed), c: ctr(x.b), short: Math.min(w, h), long: Math.max(w, h), v: verdicts[i] || null };
   });
   /* 幾何（ボウル数・タンク帯・槽の内形）は要る器具だけ遅延計算する。
    * hasFaces は「面が取れている図面か」の印（ルール4 が、面が無い時に
@@ -207,10 +287,36 @@ export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], 
   const rowMates = a => live.filter(o => o !== a && Math.abs(o.short - a.short) <= 30 && Math.abs(o.long - a.long) <= 30
     && (Math.abs(o.c[1] - a.c[1]) <= 0.15 || Math.abs(o.c[0] - a.c[0]) <= 0.15) && dist(o.c, a.c) <= 2.5).length;
   const nearText = (a, re, r) => { let best = null; for (const x of txt) { if (!re.test(String(x.t || ''))) continue; const d = dist(a.c, x.c); if (d <= r && (!best || d < best.d)) best = { t: String(x.t), d }; } return best; };
+  /* ルール14〜19 の材料（kaku_generation からの取り込み・2026-12-02）。
+   * leafX・drainN は線（colSegs）を渡された時だけ意味がある（無ければ発火しない作り）。
+   * nearWord はつないだ言葉（words）から探す。faceAt は部屋の面（roomFaces）から、
+   * 中心を含む一番小さい面を返す */
+  const leafX = leafCrossings(colSegs, f);
+  const drainN = drainCounter(colSegs, f);
+  /* つないだ言葉のうち水まわりの言葉の位置だけを先に集め、近いかを真偽で返す */
+  const wtx = (words || []).filter(x => x && isFinite(x.x) && isFinite(x.y) && KITCHEN_WET_TEXT.test(String(x.t || ''))).map(x => [x.x, x.y]);
+  const nearWord = (a, r) => wtx.some(c => dist(a.c, c) <= r);
+  const faceAt = (x, y) => { let best = null; for (const fc of (roomFaces || [])) { if (!fc || !fc.poly || fc.poly.length < 3) continue; if (pipIn(fc.poly, x, y) && (!best || (fc.area || 0) < (best.area || 0))) best = fc; } return best; };
 
-  return F.map(a => {
+  const out = F.map(a => {
     if (!a || a.edited) return null;   /* 利用者が直した器具は、その判断を優先する */
     const v = a.v, vHit = v && v.verdict === 'hit', vCat = v && v.category;
+
+    /* ルール16 植木：洗面台・流しと言われたが、箱の中は短い斜め線が何十か所も交わる葉の集まり
+       （kaku_generation からの取り込み・2026-12-02。江南のプランター6件が洗面台に化けていた） */
+    if (!a.how && LEAF_TYPES.has(a.t) && leafX(a.b) >= 40) return { shown: 'other', rule: 'plant', confirm: true,
+      reason: '中が短い斜め線の集まり（葉）なので、植木と見て器具から外しました' };
+
+    /* ルール14 名前のある物：箱の中に物の名前（冷蔵庫・ダストボックス・書棚・ロッカー・PS・竪樋
+       など）が書いてあり、器具の名前が無い。名前が付いている以上、その物として扱う
+       （kaku_generation からの取り込み・2026-12-02。「収納」「棚」は器具のそばにも書かれるので入れない） */
+    if (!a.how && LABEL_TYPES.has(a.t)) {
+      const pad = 0.1 * f;
+      const inner = txt.filter(x => x.c[0] > Math.min(a.b[0], a.b[2]) - pad && x.c[0] < Math.max(a.b[0], a.b[2]) + pad && x.c[1] > Math.min(a.b[1], a.b[3]) - pad && x.c[1] < Math.max(a.b[1], a.b[3]) + pad);
+      const obj = inner.find(x => OBJ_TEXT.test(String(x.t || '').normalize('NFKC')));
+      if (obj && !inner.some(x => FIX_NAME_TEXT.test(String(x.t || '').normalize('NFKC')))) return { shown: 'other', rule: 'labelled-object', confirm: true,
+        reason: `中に「${String(obj.t).normalize('NFKC')}」と書いてあるので、その物と見て器具から外しました` };
+    }
 
     /* ルール1 小便器の列：便器と言われたが長さが便器の帯に無く、小便器の幅で
        同じ大きさが並んでいる。辞書が形を別の器具（便器・洗面器など）と読んで
@@ -338,6 +444,40 @@ export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], 
         reason: `箱の中に同じ大きさのボウル（洗面器）が${g.bowls}個並んでいるため洗面台と表示（浴槽は槽が1つだけ）` };
     }
 
+    /* ルール19 排水口の無い SK：SK（掃除流し）と言われたが、中心に排水口の小さい円が無く、
+       水まわりの言葉も近くに無く、入っている面が大きい（または面が無い）。本物の SK は排水口の
+       円が必ず描かれる（kaku_generation からの取り込み・2026-12-02。大天で机のまわりの椅子が
+       SK に化けていた。線が渡されていない時は数えられないので発火しない） */
+    if (!a.how && a.t === 'slop' && roomFaces && roomFaces.length && !nearText(a, KITCHEN_WET_TEXT, 4) && !nearWord(a, 4)) {
+      const dn = drainN(a.c);
+      if (dn !== null && dn < 8) {
+        const fc = faceAt(a.c[0], a.c[1]);
+        const ratio = f * f > 0 ? (fc && fc.area || 0) / (f * f) : 0;
+        if (!fc || (ratio > 12 && !KITCHEN_WET_TEXT.test(String(fc.name || '')))) return { shown: 'other', rule: 'no-drain-slop', confirm: true,
+          reason: '中心に排水口の円が無く、水まわりの言葉も近くに無いので、SK ではないと見て器具から外しました' };
+      }
+    }
+
+    /* ルール17 部屋の外：部屋ではない大きな面（小さい面を何枚も飲み込んだ面）の中にあり、
+       近く（4m）に水まわり・給湯の言葉も温水器も無く、つないだ言葉にも水まわりが無い。
+       便器は常に対象。洗面台・手洗器は、内側の鉢の形が読み取れている物（bowl）には掛けない
+       （kaku_generation からの取り込み・2026-12-02。江南・日本モウルドの事務室の椅子・机が
+       便器や洗面台に化けていた分を外す） */
+    if (!a.how && OUTSIDE_TYPES.has(a.t) && roomFaces && roomFaces.length) {
+      let skip = a.t === 'counter' || a.t === 'sink' ? !(bowlKnown && !a.bowl) : false;
+      if (!skip && !nearText(a, KITCHEN_WET_TEXT, 4) && !nearText(a, /温水器/, 4) && !nearWord(a, 4)) {
+        const fc = faceAt(a.c[0], a.c[1]);
+        if (fc && !KITCHEN_WET_TEXT.test(String(fc.name || '')) && wrapsMany(fc, roomFaces)) return { shown: 'other', rule: 'outside-room', confirm: true,
+          reason: '部屋ではない大きな面の中にあり、水まわりの言葉も近くに無いので、器具から外しました' };
+      }
+    }
+
+    /* ルール18 洗面台か手洗器か：手洗器・流しと言われたが長さが 400mm 以上ある物は、形だけでは
+       洗面台と決められない（記号は同じ形で、寸法も重なる）。種類は変えず、要確認リストで
+       「洗面台／手洗器」を聞く（kaku_generation からの取り込み・2026-12-02） */
+    if (!a.how && a.t === 'sink' && a.long >= BASIN_ASK_LONG) return { shown: null, rule: 'basin-kind', confirm: true,
+      reason: '洗面台か手洗器か、図面の形だけでは決められません' };
+
     /* 印だけ：便器と言われたが寸法が便器の帯の外。列の条件がそろわない物は
        勝手に変えず、要確認として残す */
     if (a.t === 'toilet' && (a.long < TOILET_LONG[0] || a.long > TOILET_LONG[1] || a.short > TOILET_SHORT_MAX)) {
@@ -347,4 +487,26 @@ export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], 
 
     return null;
   });
+
+  /* ルール15 机のそばの椅子（後処理）：机と分かった物のそば（箱の間隔 0.4m 以内）に、同じ机に
+   * 2つ以上並ぶ洗面台・流し・SK がある。机のまわりの椅子は丸く描かれる事が多く、洗面台や
+   * 流しに化ける。1つだけの物や、水まわりの言葉が近い物は触らない
+   * （kaku_generation からの取り込み・2026-12-02。大天で机 F10 の両側の椅子2件が洗面台に化けていた） */
+  const desks = F.filter(a => a && out[a.i] && (out[a.i].rule === 'desk-not-bath' || out[a.i].rule === 'table'));
+  if (desks.length) {
+    const gap = (p, q) => { const dx = Math.max(Math.min(p.b[0], p.b[2]) - Math.max(q.b[0], q.b[2]), Math.min(q.b[0], q.b[2]) - Math.max(p.b[0], p.b[2]), 0);
+      const dy = Math.max(Math.min(p.b[1], p.b[3]) - Math.max(q.b[1], q.b[3]), Math.min(q.b[1], q.b[3]) - Math.max(p.b[1], p.b[3]), 0); return Math.hypot(dx, dy); };
+    const groups = new Map();
+    for (const a of F) {
+      if (!a || a.edited || out[a.i] || a.how) continue;
+      if (!(a.t === 'counter' || a.t === 'slop' || a.t === 'sink')) continue;
+      if (!(a.short >= 300 && a.short <= 750 && a.long <= 800)) continue;
+      if (nearText(a, KITCHEN_WET_TEXT, 3 * f) || nearWord(a, 3 * f)) continue;
+      for (const d of desks) if (gap(a, d) <= 0.4 * f) { if (!groups.has(d.i)) groups.set(d.i, []); groups.get(d.i).push(a); break; }
+    }
+    for (const list of groups.values()) if (list.length >= 2) for (const a of list) out[a.i] = { shown: 'other', rule: 'chair-by-table', confirm: true,
+      reason: '机のそばに並ぶ椅子と見て、器具から外しました' };
+  }
+
+  return out;
 }

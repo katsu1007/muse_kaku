@@ -130,3 +130,54 @@ test('机と椅子が並ぶ場面で、それぞれ別に拾える', () => {
   assert.equal(chairs.length, 5);
   assert.equal(desks.length, 1);
 });
+
+/* ---- 2026-12-02：ドアのそばのかたまり・排水口の印（kaku_generation からの取り込み） ---- */
+import { baseFurn } from '../js/furndetect.js';
+
+test('ドアのそば：ドアの部品でできていない物は door の印を付けて残る（ブースの便器・SK の拾い残し対策）', () => {
+  const segs = [...rect(0.3, -0.7, 0.4, 0.4), ...line(0.3, -0.4, 0.7, -0.4)];
+  const doors = [{ c: [0, 0], r: 0.8, m: [0.57, 0.57] }];
+  const out = detectFurniture(segs, [], doors);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].door, true);
+  assert.equal(baseFurn(out).length, 0);
+});
+
+test('ドアのそば：ドアの部品（円弧と扉の板）でできた物は今までどおり出さない', () => {
+  const segs = [];
+  let px = 0.8, py = 0;
+  for (let k = 1; k <= 8; k++) {
+    const a = Math.PI / 2 * k / 8, nx = 0.8 * Math.cos(a), ny = 0.8 * Math.sin(a);
+    segs.push([px, py, nx, ny]); px = nx; py = ny;
+  }
+  segs.push([0, 0, 0.8, 0]);
+  const doors = [{ c: [0, 0], r: 0.8, m: [0.57, 0.57] }];
+  const out = detectFurniture(segs, [], doors);
+  assert.equal(out.length, 0);
+});
+
+test('ドアから遠い物には door の印は付かない', () => {
+  const segs = [...rect(5, 5, 0.4, 0.4), ...line(5, 5.3, 5.4, 5.3)];
+  const doors = [{ c: [0, 0], r: 0.8, m: [0.57, 0.57] }];
+  const out = detectFurniture(segs, [], doors);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].door, undefined);
+  assert.equal(baseFurn(out).length, 1);
+});
+
+test('排水口の印：中心の輪に微小線が集まる物には drain が付く（SK の材料）', () => {
+  const segs = [...rect(0, 0, 0.47, 0.504)];
+  const cx = 0.235, cy = 0.252;
+  for (let k = 0; k < 30; k++) {
+    const a = k / 30 * Math.PI * 2, x = cx + 0.04 * Math.cos(a), y = cy + 0.04 * Math.sin(a);
+    segs.push([x, y, x + 0.004, y + 0.003]);
+  }
+  const out = detectFurniture(segs, [], []);
+  const withDrain = out.filter(c => (c.drain || 0) >= 8);
+  assert.ok(withDrain.length >= 1);
+});
+
+test('排水口の印：ただの四角には drain は付かない', () => {
+  const out = detectFurniture(rect(0, 0, 0.47, 0.504), [], []);
+  assert.ok(out.every(c => c.drain === undefined));
+});

@@ -5,13 +5,13 @@ import { workChecks } from './workcheck.js';
 import { makerLinks } from './makers.js';
 import { analyzeAll as analyzeFrame, VER as R2VER } from './reader2/index.js';
 import { groupRoles, ROLE } from './reader2/lines.js';
-import { modelFor, normalizeText } from './reader2/text.js';
+import { modelFor, normalizeText, joinTexts } from './reader2/text.js';
 import { SYS, MANY, sysOptions, rebuild, PIPE_LOSS } from './piping.js';
 import { importDrawing, groupGeom, roomHoles, planCH, orderFaces as orderFacesOf } from './drawing.js';
 import { readWithFixtures, oldFaceLights, roomOpenRuns, FIX_NAMES, FIX_ITEMS, FIX_WORDS } from './legacy.js';
 import { planView, roomColor } from './planview.js';
 import { classifyFixtureDisplay, classifyCluster, buildChairContexts, bareClusterFlags, nonObjectFlags, titleRegionFlags, slimSymFeat, SYM_VERDICTS, SYM_DICT } from './symdict.js';
-import { detectFurniture } from './furndetect.js';
+import { detectFurniture, baseFurn } from './furndetect.js';
 import { rescueFixtures, mergeFixtures } from './fixrescue.js';
 import { promoteFixtures } from './fixpromote.js';
 import { applyEdgeFix, revertEdgeFix } from './facerepair.js';
@@ -506,6 +506,7 @@ export function symList(d) {
   try { ctxs = buildChairContexts(fu, baseFu, { zones: d.zones || [], faces, fixtures: fx, texts: (src2 && src2.texts) || [] }, scale); } catch (e) { ctxs = []; }
   fu.forEach((x, j) => {
     if (!x || !x.b) return;
+    if (x.door) return; /* ドアのそばの候補（js/furndetect.js）は一覧に出さない（器具への昇格だけが使う） */
     if (x.promoted) return; /* 器具に昇格した家具（js/fixpromote.js）は器具側に出す */
     if (exclFlags[j]) return; /* 層B：物ではない物は一覧に出さない */
     const r = ctxs[j] ? classifyCluster(x, mine, ctxs[j], scale, bareFlags[j]) : baseFu[j];
@@ -527,7 +528,7 @@ export function typeFixMap(d) {
   const tsig = fx.map(x => `${x.t}:${x.edited ? 1 : 0}`).join(',');
   const zsig = (d.zones || []).map(z => z.name || '').join(';');
   const c = tfCache.get(d);
-  if (c && c.S === S && c.tsig === tsig && c.zsig === zsig && c.psegs === ((d.plan && d.plan.segs) || null)) return c.map;
+  if (c && c.S === S && c.tsig === tsig && c.zsig === zsig && c.psegs === ((d.plan && d.plan.segs) || null) && c.pfaces === ((d.plan && d.plan.faces) || null)) return c.map;
   const byK = new Map(S.filter(s => !s.furn).map(s => [s.k, s]));
   /* タイプ補正には表示用に落とす前の生の判定（rawVerdict）を渡す（sw.46）。
    * カテゴリ・スコア・寸法制限も、形の表示判定（sw.49）に替わる前の寸法だけの
@@ -553,9 +554,18 @@ export function typeFixMap(d) {
   /* 線の形で決めた器具（how:'jbowl'）は、種類の直し（寸法と文脈の補正）の対象にしない＝手で直した器具と同じ扱い（sw.51）。
    * 家具から昇格した器具（how:'promote'）も形と部屋の裏付けで決めた物なので同じ扱い（sw.59） */
   const fxT = fx.map(x => (x && (x.how === 'jbowl' || x.how === 'promote') && !x.edited) ? { ...x, edited: true } : x);
-  try { map = correctFixtureTypes(fxT, { verdicts, texts: (d.src2 && d.src2.texts) || [], zoneNames: (d.zones || []).map(z => z.name).filter(Boolean), scale, faces, segs }); }
+  /* ルール14〜19 の材料（kaku_generation からの取り込み・2026-12-02）：部屋の面は
+   * ゾーンの名前を付けて渡す（reviewCtx と同じ付け方）。つないだ言葉・内側の形の
+   * 有無も渡す。線は colSegs として常時渡す（植木・排水口の材料。工場は遅延生成） */
+  const zoneNameOf = new Map();
+  for (const z of d.zones || []) for (const i of (z && z.faces) || []) if (!zoneNameOf.has(i)) zoneNameOf.set(i, z.name || '');
+  const roomFaces = ((d.plan && d.plan.faces) || []).map((fc, ix) => ({ ...fc, name: (fc && fc.name) || zoneNameOf.get(fc && fc.i != null ? fc.i : ix) || '' }));
+  let words = [];
+  try { words = joinTexts((d.src2 && d.src2.texts) || []).texts || []; } catch (e) { words = []; }
+  const bowlKnown = fx.some(x => x && x.sf);
+  try { map = correctFixtureTypes(fxT, { verdicts, texts: (d.src2 && d.src2.texts) || [], zoneNames: (d.zones || []).map(z => z.name).filter(Boolean), scale, faces, segs, colSegs: psegs, roomFaces, words, bowlKnown }); }
   catch (e) { console.warn('器具のタイプ補正に失敗', e); }
-  tfCache.set(d, { S, tsig, zsig, psegs, map });
+  tfCache.set(d, { S, tsig, zsig, psegs, pfaces: (d.plan && d.plan.faces) || null, map });
   return map;
 }
 /* 器具の「表示する種類」（補正があれば補正後、無ければ保存してある種類） */
@@ -972,7 +982,9 @@ function reviewBlock(p) {
     : st === 'near' ? '<span class="pill warn">類似</span>' : '<span class="pill info">確定</span>';
   const acts = it => it.kind === 'face'
     ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="face" data-rv-key="${it.key}">部屋にする</button><button class="btn sm" data-rv-act="name" data-rv-kind="face" data-rv-key="${it.key}">名前を付ける</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="face" data-rv-key="${it.key}">区画ではない</button>`
-    : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${it.kind}" data-rv-key="${it.key}">採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${it.kind}" data-rv-key="${it.key}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${it.kind}" data-rv-key="${it.key}">却下</button>`;
+    : it.ask
+      ? `${it.ask.map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${it.kind}" data-rv-key="${it.key}" data-rv-t="${tv}">${label}</button>`).join('')}<button class="btn sm" data-rv-act="type" data-rv-kind="${it.kind}" data-rv-key="${it.key}">ほかの種類</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${it.kind}" data-rv-key="${it.key}">却下</button>`
+      : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${it.kind}" data-rv-key="${it.key}">採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${it.kind}" data-rv-key="${it.key}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${it.kind}" data-rv-key="${it.key}">却下</button>`;
   const rowHtml = it => `<div class="row" style="gap:6px;align-items:flex-start;margin-top:6px">
       <button class="btn sm" data-rv-act="zoom" data-rv-kind="${it.kind}" data-rv-key="${it.key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${pill(it.state)}<span style="flex:1"><b>${esc(it.title)}</b><br><span class="muted">${esc(it.reason)}</span>${it.counter ? `<br><span style="color:var(--warn)">${esc(it.counter)}</span>` : ''}</span></button>
       <span class="row" style="gap:4px;flex:none">${acts(it)}</span></div>`;
@@ -985,7 +997,9 @@ function reviewBlock(p) {
       <button class="btn sm" data-rv-act="zoom" data-rv-kind="${rw.kind}" data-rv-key="${rw.items[0].key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${pill(rw.state)}<span style="flex:1"><b>${esc(rw.title)} ほか（${rw.items.length}件）</b><br><span class="muted">${esc(rw.reason)}</span>${rw.counter ? `<br><span style="color:var(--warn)">${esc(rw.counter)}</span>` : ''}</span></button>
       <span class="row" style="gap:4px;flex:none"><button class="btn sm" data-rv-act="expand" data-rv-sig="${esc(rw.sig)}">${open ? '閉じる' : '1件ずつ見る'}</button>${rw.kind === 'face'
         ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="face" data-rv-keys="${keys}">まとめて部屋にする</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="face" data-rv-keys="${keys}">まとめて却下</button>`
-        : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`}</span></div>
+        : rw.items[0] && rw.items[0].ask
+          ? `${rw.items[0].ask.map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}" data-rv-t="${tv}">まとめて${label}</button>`).join('')}<button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`
+          : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`}</span></div>
       ${open ? rw.items.map(rowHtml).join('') : ''}</div>`;
   };
   /* 金額に直結する物（器具・家具側の候補）を先に、区画（部屋にしない限り見積が
@@ -1980,7 +1994,7 @@ function stepRooms(ctx) {
         } catch (e2) { console.warn('垂れ壁の読み取りに失敗', e2); p.drawing.hangNotes = { linked: [], unresolved: [] }; } }
         /* シンボルの大きさの自動補正：寸法の答え合わせと、拾った器具・家具の候補から倍率を推定して覚える。
          * 効くのは辞書の寸法判定だけ（図面の線・区画・部屋・見積は変えない）。証拠が弱い時は補正なし（factor 1） */
-        if (cad) { try { p.drawing.symScale = estimateSymScale({ dimCheck, fixtures: allFixtures, clusters: p.drawing.furn || [] }); } catch (e2) { console.warn('シンボルの大きさの推定に失敗', e2); } }
+        if (cad) { try { p.drawing.symScale = estimateSymScale({ dimCheck, fixtures: allFixtures, clusters: baseFurn(p.drawing.furn || []) }); } catch (e2) { console.warn('シンボルの大きさの推定に失敗', e2); } }
         /* 新しい読み取り（js/reader2）：図枠・表の印を作って覚えておく。今の読み取りの結果（区画・器具）は変えない。画面に出すのは「新しい読み取り」を選んだ時だけ */
         /* 解析を後で作り直せるように、文字・長い線・ドアを覚えておく（解析の作りを直した時、開いただけで新しい解析になる） */
         if (cad) p.drawing.src2 = { texts: res.texts || [], rawTexts: res.rawTexts || null, segs: res.longSegs && res.longSegs.length ? res.longSegs : [], doors: res.doorList || [] };
@@ -2006,7 +2020,8 @@ function stepRooms(ctx) {
            * 類似/不明は外さない。エンジン区画・ゾーン・部屋判定の入力は従来どおり全線のまま */
           let suppSegs = res.plan.segs || [];
           try {
-            const fu = p.drawing.furn || [];
+            /* ドアのそばの候補は補足区画の材料に入れない（今までの補足区画を変えないため） */
+            const fu = baseFurn(p.drawing.furn || []);
             const baseFu = fu.map(x => (x && x.b) ? classifyCluster(x, [], null, 1, false) : null);
             let fctx = [];
             try { fctx = buildChairContexts(fu, baseFu, { zones: p.drawing.zones || [], faces: res.plan.faces || [], fixtures: allFixtures, texts: res.texts || [] }); } catch (e3) { fctx = []; }
@@ -2033,7 +2048,7 @@ function stepRooms(ctx) {
             const scP = (ssP && ssP.factor > 0) ? ssP.factor : 1;
             const bfP = bareClusterFlags(fu, (p.drawing.src2 && p.drawing.src2.texts) || []);
             const baseP = fu.map((x, j) => (x && x.b) ? classifyCluster(x, mine, null, scP, bfP[j]) : null);
-            const prom = promoteFixtures({ clusters: fu, verdicts: baseP, zones: p.drawing.zones || [], faces: res.plan.faces || [], fixtures: allFixtures, texts: res.texts || [] });
+            const prom = promoteFixtures({ clusters: fu, verdicts: baseP, zones: p.drawing.zones || [], faces: res.plan.faces || [], fixtures: allFixtures, texts: res.texts || [], scale: scP });
             if (prom.length) {
               prom.forEach(pm => { fu[pm.j].promoted = true; });
               allFixtures = [...allFixtures, ...prom.map(pm => ({ b: pm.b, t: pm.t, src: 'promote', how: 'promote', promo: { category: pm.category, score: pm.score } }))];
@@ -2286,6 +2301,8 @@ function stepRooms(ctx) {
         if (en && en.b && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); const pd = 0.6; view.zoomTo([en.b[0] - pd, en.b[1] - pd, en.b[2] + pd, en.b[3] + pd]); } return; }
       if (act === 'name') { openRvFaceName(keys[0]); return; }
       if (act === 'type') { openRvTypePicker(kind, keys); return; }
+      /* 洗面台か手洗器か（ルール18）の質問ボタン：種類を指定して採用する */
+      if (act === 'adopt' && rvb.dataset.rvT) { rvDecide(kind, keys, 'adopt', rvb.dataset.rvT); return; }
       if (act === 'adopt' && kind === 'fx' && !keys.some(k => { const TF = typeFixMap(p.drawing); const x = (p.drawing.fixtures || [])[k]; return x && FIX_ITEMS[shownFixType(TF, x, k)]; })) { openRvTypePicker(kind, keys); return; }
       rvDecide(kind, keys, act); return; }
     const scb = e.target.closest('[data-scalecheck]');

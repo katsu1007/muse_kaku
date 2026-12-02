@@ -241,3 +241,26 @@ test('過去判定：器具と家具側でキーの形が違えば混ざらな�
   assert.deepEqual(m.fx, {});
   assert.deepEqual(m.furn, {});
 });
+
+/* ---- 2026-12-02：洗面台か手洗器か（ルール18）の質問（kaku_generation からの取り込み） ---- */
+test('キュー：basin-kind の器具には洗面台／手洗器の質問が付き、理由はタイプ補正の文そのまま', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE,
+    fixtures: [fxE(0, { t: 'sink', shown: 'sink', verdict: 'unknown', category: null, tfRule: 'basin-kind', tfConfirm: true, tfReason: '洗面台か手洗器か、図面の形だけでは決められません' })],
+    faces: [], furn: [],
+  });
+  assert.equal(q.remaining, 1);
+  const it = q.rows.find(r => r.type === 'item').item;
+  assert.deepEqual(it.ask, [['counter', '洗面台'], ['sink', '手洗器']]);
+  assert.ok(it.reason.includes('洗面台か手洗器か'));
+});
+
+test('キュー：basin-kind でない器具には質問は付かない', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE,
+    fixtures: [fxE(0)],
+    faces: [], furn: [],
+  });
+  const it = q.rows.find(r => r.type === 'item').item;
+  assert.equal(it.ask, null);
+});

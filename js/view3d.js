@@ -7,7 +7,7 @@ import { oldType } from './legacy.js';
 import { planCH } from './drawing.js';
 import { lightWires, typeFixMap } from './project.js';
 import { pip } from './lighting.js';
-import { detectFurniture } from './furndetect.js';
+import { detectFurniture, baseFurn } from './furndetect.js';
 
 const clone = o => JSON.parse(JSON.stringify(o));
 const DEMO = /解体|撤去|はがし|剥がし|斫り|はつり/;
@@ -38,7 +38,7 @@ function segsFor3D(d, plan) {
   let furn = d.furn;
   if (!Array.isArray(furn)) { try { furn = detectFurniture(segs, d.fixtures || [], d.doors || []); } catch (e) { furn = []; } }
   const boxes = [];
-  (furn || []).forEach(c => { if (c && c.b) boxes.push(c.b); });
+  baseFurn(furn || []).forEach(c => { if (c && c.b) boxes.push(c.b); });
   (d.fixtures || []).forEach(x => { if (x && x.b) boxes.push(x.b); });
   if (!boxes.length) return segs;
   /* 近い箱どうし（すき間 20cm まで）は1つの領域にまとめる。植栽のプランターの

@@ -247,7 +247,7 @@ function fxReason(e, fixNames) {
   else parts.push('辞書では分かりませんでした');
   if (e.capped) parts.push('寸法だけで当てた物です');
   if (e.tfShown && e.shown && e.shown !== e.t) parts.push(`表示は${nm(e.shown)}に直しています${e.tfReason ? `（${e.tfReason}）` : ''}`);
-  if (e.tfConfirm) parts.push('種類に「要確認」の印が付いています');
+  if (e.tfConfirm) parts.push(e.tfRule === 'basin-kind' && e.tfReason ? e.tfReason : '種類に「要確認」の印が付いています');
   return parts.join('。');
 }
 function fxCounter(e) {
@@ -294,6 +294,9 @@ export function buildReviewQueue(ctx) {
       title: `器具 ${fixNames[e.shown || e.t] || e.shown || e.t || '不明'}`,
       reason: fxReason(e, fixNames), counter: fxCounter(e),
       countable: countable.has(e.shown || e.t),
+      /* 洗面台か手洗器か（タイプ補正ルール18）の物は、要確認リストで種類を直接聞く
+       * （kaku_generation からの取り込み・2026-12-02） */
+      ask: e.tfRule === 'basin-kind' ? [['counter', '洗面台'], ['sink', '手洗器']] : null,
       sig: ['fx', st, e.shown || e.t || '', e.category || '', r2(e.score) || '', e.second || '', r2(e.secondScore) || '', e.sizeVeto || '', e.tfRule || '', e.capped ? 'cap' : ''].join('|'),
     });
   }

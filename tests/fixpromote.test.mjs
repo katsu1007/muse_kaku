@@ -234,3 +234,39 @@ test('既にある器具の中心がクラスタの箱の中にある物も上�
   const out = run([big], [hit()], { fixtures: [{ b: [1.1, 1.1, 1.3, 1.3], t: 'counter' }] });
   assert.equal(out.length, 0);
 });
+
+/* ---- 2026-12-02：SK（掃除流し）と流し台の写し（kaku_generation からの取り込み） ---- */
+/* 470×504・円弧0.05・閉・排水口の印つき */
+const skC = (cx, cy, extra = {}) => ({ b: [cx - 0.235, cy - 0.252, cx + 0.235, cy + 0.252], arcShare: 0.05, closed: true, drain: 30, n: 40, ...extra });
+
+test('SK：排水口の印がある四角い箱は、部屋の鍵が無くても SK に上がる', () => {
+  const out = run([skC(20, 20)], [unknown()]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].t, 'slop');
+  assert.equal(out[0].category, 'SK');
+});
+
+test('SK：排水口の印が無い椅子型は上がらない', () => {
+  assert.equal(run([skC(1.5, 1.5, { drain: 0 })], [unknown()]).length, 0);
+});
+
+test('SK：円弧が多い物・閉じていない物は上がらない', () => {
+  assert.equal(run([skC(1.5, 1.5, { arcShare: 0.5 })], [unknown()]).length, 0);
+  assert.equal(run([skC(1.5, 1.5, { closed: false })], [unknown()]).length, 0);
+});
+
+test('流し台の写し：湯沸室で上がった流し台と寸法・線の数が同じ物は、鍵の外でも上がる', () => {
+  const a = { ...sinkC(1.5, 1.5), n: 44 }, b = { ...sinkC(1.5, 2.2), n: 44 }, c = { ...sinkC(20, 20), n: 44 };
+  const out = promoteFixtures({ clusters: [a, b, c], verdicts: [unknown(), unknown(), unknown()], zones: yuZones, faces: yuFaces, fixtures: [] });
+  assert.equal(out.length, 3);
+  assert.equal(out[2].j, 2);
+  assert.equal(out[2].t, 'sink');
+});
+
+test('流し台の写し：線の数が違えば上がらない。水まわりでない名前の区画の中でも上がらない', () => {
+  const a = { ...sinkC(1.5, 1.5), n: 44 }, b = { ...sinkC(1.5, 2.2), n: 44 };
+  const diffN = { ...sinkC(20, 20), n: 45 };
+  assert.equal(promoteFixtures({ clusters: [a, b, diffN], verdicts: [unknown(), unknown(), unknown()], zones: yuZones, faces: yuFaces, fixtures: [] }).length, 2);
+  const inOffice = { ...sinkC(7.5, 1.5), n: 44 };
+  assert.equal(promoteFixtures({ clusters: [a, b, inOffice], verdicts: [unknown(), unknown(), unknown()], zones: yuZones, faces: yuFaces, fixtures: [] }).length, 2);
+});

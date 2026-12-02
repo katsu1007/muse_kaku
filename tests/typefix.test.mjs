@@ -353,3 +353,94 @@ test('hasBasinFace：内側の槽の面だけを数える', () => {
   assert.equal(hasBasinFace(b, []), false);
   assert.equal(hasBasinFace(b, null), false);
 });
+
+/* ===== ルール14〜19（kaku_generation からの取り込み・2026-12-02） ===== */
+
+test('ルール14 名前のある物：箱の中に「冷蔵庫」とあれば器具から外す', () => {
+  const r = run([fx('counter', 0.8, 0.8)], [unk], { texts: [{ t: '冷蔵庫', c: [0.4, 0.4] }] });
+  assert.equal(r[0].shown, 'other');
+  assert.equal(r[0].rule, 'labelled-object');
+});
+
+test('ルール14：器具の名前も一緒にあれば触らない', () => {
+  const r = run([fx('counter', 0.8, 0.8)], [unk], { texts: [{ t: '冷蔵庫', c: [0.4, 0.4] }, { t: '便器', c: [0.5, 0.5] }] });
+  assert.equal(r[0], null);
+});
+
+test('ルール16 植木：短い斜め線が何十か所も交わる洗面台は器具から外す', () => {
+  const segs = [];
+  for (let i = 0; i < 10; i++) {
+    segs.push([0.05 + 0.045 * i, 0.05, 0.25 + 0.045 * i, 0.25]);
+    segs.push([0.05 + 0.045 * i, 0.25, 0.25 + 0.045 * i, 0.05]);
+  }
+  const r = run([fx('counter', 0.9, 0.9)], [unk], { colSegs: segs });
+  assert.equal(r[0].shown, 'other');
+  assert.equal(r[0].rule, 'plant');
+});
+
+test('ルール16：交わりが少ない物・線が無い図面では発火しない', () => {
+  const segs = [[0.05, 0.05, 0.25, 0.25], [0.05, 0.25, 0.25, 0.05]];
+  assert.equal(run([fx('counter', 0.9, 0.9)], [unk], { colSegs: segs })[0], null);
+  assert.equal(run([fx('counter', 0.9, 0.9)], [unk])[0], null);
+});
+
+/* 部屋ではない大きな面（小さい面4枚を飲み込む）＋小さい面4枚 */
+const wrapFaces = [
+  { poly: [[-5, -5], [15, -5], [15, 15], [-5, 15]], area: 400, name: '', cx: 5, cy: 5 },
+  { poly: [[5, 5], [6, 5], [6, 6], [5, 6]], area: 1, name: '', cx: 5.5, cy: 5.5 },
+  { poly: [[7, 5], [8, 5], [8, 6], [7, 6]], area: 1, name: '', cx: 7.5, cy: 5.5 },
+  { poly: [[5, 7], [6, 7], [6, 8], [5, 8]], area: 1, name: '', cx: 5.5, cy: 7.5 },
+  { poly: [[7, 7], [8, 7], [8, 8], [7, 8]], area: 1, name: '', cx: 7.5, cy: 7.5 },
+];
+
+test('ルール17 部屋の外：大きな面の中の便器（水まわりの言葉なし）は器具から外す', () => {
+  const r = run([fx('toilet', 0.4, 0.7, 0, 0)], [unk], { roomFaces: wrapFaces });
+  assert.equal(r[0].shown, 'other');
+  assert.equal(r[0].rule, 'outside-room');
+});
+
+test('ルール17：水まわりの言葉が近ければ触らない。鉢の形が読めている洗面台も触らない', () => {
+  const wet = run([fx('toilet', 0.4, 0.7, 0, 0)], [unk], { roomFaces: wrapFaces, texts: [{ t: '流し', c: [1.5, 0.3] }] });
+  assert.notEqual(wet[0] && wet[0].rule, 'outside-room');
+  const basin = run([fx('counter', 0.5, 0.6, 0, 0, { sf: { innerClosed: true } })], [unk], { roomFaces: wrapFaces, bowlKnown: true });
+  assert.equal(basin[0], null);
+});
+
+test('ルール18 洗面台か手洗器か：長さ400mm以上の手洗器は種類を変えず要確認だけ', () => {
+  const r = run([fx('sink', 0.445, 0.707)], [unk]);
+  assert.equal(r[0].shown, null);
+  assert.equal(r[0].rule, 'basin-kind');
+  assert.equal(r[0].confirm, true);
+  assert.equal(run([fx('sink', 0.3, 0.35)], [unk])[0], null);
+});
+
+test('ルール19 排水口の無い SK：排水口の円が無く面が大きい物は器具から外す', () => {
+  const room = [{ poly: [[-2, -2], [4, -2], [4, 4], [-2, 4]], area: 36, name: '', cx: 1, cy: 1 }];
+  const far = [[10, 10, 11, 10], [10, 11, 11, 11]];
+  const r = run([fx('slop', 0.5, 0.5)], [unk], { roomFaces: room, colSegs: far });
+  assert.equal(r[0].shown, 'other');
+  assert.equal(r[0].rule, 'no-drain-slop');
+});
+
+test('ルール19：排水口の円があれば触らない。線が無ければ発火しない', () => {
+  const room = [{ poly: [[-2, -2], [4, -2], [4, 4], [-2, 4]], area: 36, name: '', cx: 1, cy: 1 }];
+  const ring = [];
+  for (let k = 0; k < 12; k++) {
+    const a = k / 12 * Math.PI * 2, x = 0.25 + 0.03 * Math.cos(a), y = 0.25 + 0.03 * Math.sin(a);
+    ring.push([x, y, x + 0.004, y + 0.003]);
+  }
+  assert.equal(run([fx('slop', 0.5, 0.5)], [unk], { roomFaces: room, colSegs: ring })[0], null);
+  assert.equal(run([fx('slop', 0.5, 0.5)], [unk], { roomFaces: room })[0], null);
+});
+
+test('ルール15 机のそばの椅子：机のそばに2つ並ぶ洗面台は椅子として外す。1つだけなら触らない', () => {
+  const deskFaces = [{ poly: [[0, 0], [0.812, 0], [0.812, 1.6], [0, 1.6]], area: 1.299 }];
+  const F = [fx('bath', 0.812, 1.600), fx('counter', 0.7, 0.7, 0.9, 0.1), fx('counter', 0.7, 0.7, 0.9, 0.9)];
+  const r = run(F, [hit('机・デスク'), unk, unk], { faces: deskFaces });
+  assert.equal(r[0].rule, 'desk-not-bath');
+  assert.equal(r[1].rule, 'chair-by-table');
+  assert.equal(r[1].shown, 'other');
+  assert.equal(r[2].rule, 'chair-by-table');
+  const single = run([F[0], F[1]], [hit('机・デスク'), unk], { faces: deskFaces });
+  assert.equal(single[1], null);
+});

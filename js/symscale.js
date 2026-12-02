@@ -180,7 +180,8 @@ export function symScaleFor(d) {
   if (d.symScale) return d.symScale;
   let dimCheck = d.dimCheck || null;
   if (!dimCheck) { try { dimCheck = dimCheckFor(d); } catch (e) { dimCheck = null; } }
-  const ss = estimateSymScale({ dimCheck, fixtures: d.fixtures || [], clusters: d.furn || [] });
+  /* ドアのそばの候補（door の印）は倍率の推定に入れない（今までの推定を変えないため） */
+  const ss = estimateSymScale({ dimCheck, fixtures: d.fixtures || [], clusters: (d.furn || []).filter(c => !(c && c.door)) });
   d.symScale = ss;
   return ss;
 }

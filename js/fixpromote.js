@@ -100,13 +100,17 @@ const YU_TEXT_MAX = 1.2;
 /* 洗面器（水栓付き壁掛け、sw.66）：この経路専用の部屋の鍵 */
 const FAUCET_ZONE_RE = /便所|湯沸室|トイレ|洗面/;
 const FAUCET_DIST_MAX = 0.7;
+/* SK（掃除流し）＝排水口の小円＋四角い箱（kaku_generation からの取り込み・2026-12-02）。
+ * 机まわりの椅子にも同じ大きさ・形の物があるが、排水口の円が無いので分かれる */
+const SK_DRAIN_MIN = 12, SK_ARC_MAX = 0.2, SK_SHORT = [420, 560], SK_LONG_MAX = 560, SK_RATIO_MAX = 1.15;
 
 const pip = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y)!== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c =!c;} return c;};
 const dSeg = (px, py, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1]; const L = dx * dx + dy * dy; let t = L? ((px - a[0]) * dx + (py - a[1]) * dy) / L: 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));};
 const dPoly = (px, py, P) => { if (pip(px, py, P)) return 0; let m = Infinity; for (let i = 0, j = P.length - 1; i < P.length; j = i++) m = Math.min(m, dSeg(px, py, P[j], P[i])); return m;};
-const sizeOf = b => { const w = Math.abs(b[2] - b[0]) * 1000, h = Math.abs(b[3] - b[1]) * 1000; return [Math.min(w, h), Math.max(w, h)];};
+const sizeOf = (b, sc) => { const w = Math.abs(b[2] - b[0]) * 1000 / (sc > 0 ? sc : 1), h = Math.abs(b[3] - b[1]) * 1000 / (sc > 0 ? sc : 1); return [Math.min(w, h), Math.max(w, h)];};
 
-export function promoteFixtures({ clusters = [], verdicts = [], zones = [], faces = [], fixtures = [], texts = []} = {}) {
+export function promoteFixtures({ clusters = [], verdicts = [], zones = [], faces = [], fixtures = [], texts = [], scale = 1} = {}) {
+const sc = (scale > 0 && isFinite(scale)) ? scale : 1;
 const faceZone = new Map();
 for (const z of zones || []) for (const i of (z && z.faces) || []) if (!faceZone.has(i)) faceZone.set(i, z);
 const wetPolys = [], yuPolys = [], toiletPolys = [], otherPolys = [];
@@ -129,7 +133,7 @@ const v = verdicts && verdicts[j];
 if (!v || v.mine || v.verdict!== 'unknown') return false;
 if (x.arcShare == null || x.arcShare < SINK_ARC[0] || x.arcShare > SINK_ARC[1]) return false;
 if (x.closed!== true) return false;
-const [s, l] = sizeOf(x.b);
+const [s, l] = sizeOf(x.b, sc);
 return s >= SINK_SHORT[0] && s <= SINK_SHORT[1] && l >= SINK_LONG[0] && l <= SINK_LONG[1];
 });
 const out = [];
@@ -164,7 +168,7 @@ if (dWet <= WET_DIST_MAX && dWet < dOther) { push({ j, b: x.b, t, category: v.ca
 /* 洗面器＝ボウルだけの円（sw.61） */
 if (v.verdict === 'near' && v.category === '小便器' && v.sizeVeto === 'urinal-size'
 && x.arcShare!= null && x.arcShare >= BASIN_ARC_MIN && x.closed === true) {
-const [s, l] = sizeOf(x.b);
+const [s, l] = sizeOf(x.b, sc);
 if (s >= BASIN_SIZE_MIN && l <= BASIN_SIZE_MAX && l - s <= BASIN_SIZE_DIFF) {
 dists();
 if (dWet <= WET_DIST_MAX && dWet < dOther) { push({ j, b: x.b, t: 'counter', category: '洗面器', score: v.score}); return;}
@@ -178,12 +182,24 @@ for (const P of faucetWetPolys) dW = Math.min(dW, dPoly(cx, cy, P));
 for (const P of faucetOtherPolys) dO = Math.min(dO, dPoly(cx, cy, P));
 if (dW <= FAUCET_DIST_MAX && dW < dO) { push({ j, b: x.b, t: 'counter', category: '洗面器', score: v.score}); return;}
 }
+/* SK（掃除流し）＝排水口の小円がある四角い箱（kaku_generation からの取り込み・2026-12-02）。
+ * 部屋の鍵はかけない（SK のある小部屋は区画の名前が付かないことがある）。形の材料は排水口の印
+ * （js/furndetect.js の drain：中心の輪に乗る微小線の数）＋閉じた箱＋円弧が少ない＋ほぼ正方形。
+ * 大天の実測：机の上の椅子は排水口 0 で発火せず、SK 候補は排水口 30 で発火する */
+if ((+x.drain || 0) >= SK_DRAIN_MIN && x.closed === true
+&& x.arcShare!= null && x.arcShare <= SK_ARC_MAX) {
+const [s, l] = sizeOf(x.b, sc);
+if (s >= SK_SHORT[0] && s <= SK_SHORT[1] && l <= SK_LONG_MAX && l / Math.max(1, s) <= SK_RATIO_MAX) {
+push({ j, b: x.b, t: 'slop', category: 'SK', score: 1});
+return;
+}
+}
 /* 流し台＝読めない双子（sw.61） */
 if (sinkShape[j]) {
-const [s, l] = sizeOf(x.b);
+const [s, l] = sizeOf(x.b, sc);
 const twin = (clusters || []).some((y, k) => {
 if (k === j ||!sinkShape[k]) return false;
-const [s2, l2] = sizeOf(y.b);
+const [s2, l2] = sizeOf(y.b, sc);
 return Math.abs(s2 - s) <= SINK_TWIN_TOL && Math.abs(l2 - l) <= SINK_TWIN_TOL;
 });
 if (twin) {
@@ -199,5 +215,28 @@ if (ok) push({ j, b: x.b, t: 'sink', category: '流し台', score: v.score});
 }
 }
 });
+/* 流し台の写し（kaku_generation からの取り込み・2026-12-02）：湯沸室の鍵で上がった流し台と、寸法（±3mm）と
+ * 線の数がぴったり同じかたまりは、同じ流し台の写しとして上げる（大天の2階の流し台。3階・4階は湯沸室の
+ * 鍵で上がり、2階だけ鍵の外にいた）。ただし、水まわりでない名前の区画の中にある物は上げない
+ * （事務室の中の同寸法の双子を上げないため） */
+const promotedSinks = out.filter(o => o.t === 'sink');
+if (promotedSinks.length) {
+(clusters || []).forEach((x, j) => {
+if (!x ||!x.b ||!sinkShape[j]) return;
+if (out.some(o => o.j === j)) return;
+const cx = (x.b[0] + x.b[2]) / 2, cy = (x.b[1] + x.b[3]) / 2;
+if (taken.some(b => inBox(b, cx, cy) || inBox(x.b, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2))) return;
+const [s, l] = sizeOf(x.b, sc);
+const same = promotedSinks.some(o => {
+const y = clusters[o.j];
+if (!y || (y.n || 0)!== (x.n || 0)) return false;
+const [s2, l2] = sizeOf(y.b, sc);
+return Math.abs(s2 - s) <= SINK_TWIN_TOL && Math.abs(l2 - l) <= SINK_TWIN_TOL;
+});
+if (!same) return;
+if (otherPolys.some(P => dPoly(cx, cy, P) <= 0)) return;
+push({ j, b: x.b, t: 'sink', category: '流し台', score: (verdicts && verdicts[j] && verdicts[j].score) || 0});
+});
+}
 return out;
 }
