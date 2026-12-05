@@ -15,7 +15,12 @@
  *   tier2（内包型）: 集まりの外形がボックスの中（はみ出し30mm以内）に収まり、
  *                        ボックス内の線の長さの60%以上をその集まりが占め、
  *                        2番目に大きい集まりがその40%以下（本体が支配的）。
- * どちらにも当たらなければ null を返す（形は取り出せない＝呼び出し側は
+ *   tier3（箱が本体を切っている型、2026-12-05）: 上の2段が落ちた時だけ、箱を
+ *                        180mm広げて測り直し、広げた箱で tier1/2 を満たし、かつ
+ *                        集まりが元の箱を幅・高さとも85%以上覆う場合に受理する。
+ *                        旧読み取りの箱が本体の片側を切っている場合の救済
+ *                        （日本モウルドの丸椅子：箱345mm幅・本体515mm幅）。
+ * どれにも当たらなければ null を返す（形は取り出せない＝呼び出し側は
  * 従来の寸法だけの表示に落とす）。線は中点が箱の近辺にある物だけを集める
  * （furndetect と同じ）。集めた線の中で器具と端点がつながった集まりは、
  * 壁のように箱の外へ伸びていれば、はみ出しの条件で落ちる。
@@ -45,6 +50,10 @@ const POOL_EXPAND = 0.16;/* 端点の相手を探す範囲（ボックス＋こ�
 const CORE_EXPAND = 0.10;/* つながりを調べる線を集める範囲（ボックス＋この余白、m） */
 const SPILL1 = 0.06;     /* tier1: 集まりの外形がボックスからはみ出してよい量（m） */
 const SPILL2 = 0.03;     /* tier2: 同上 */
+const RETRY_EXPAND = 0.18; /* tier3（箱が本体を切っている型）: 受け入れに失敗した時だけ、
+                        * コアの範囲と受け入れ判定の基準箱をこの量だけ広げて再試行する（m）。
+                        * 広げた箱で tier1/2 のどちらかを満たし、かつ集まりが元の箱を
+                        * 幅・高さとも COVER1 以上覆う時だけ受理する */
 const COVER1 = 0.85;     /* tier1: 集まりの外形がボックスを覆う割合（幅・高さとも） */
 const DOM_SHARE = 0.60;  /* tier2: 本体の集まりがボックス内の線に占める割合 */
 const DOM_RATIO = 0.40;  /* tier2: 2番目の集まりが本体のこの割合以下 */
@@ -94,66 +103,111 @@ export function createShapeIndex(segs) {
     const bw = bx1 - bx0, bh = by1 - by0;
     if (!(bw > 0.05) || !(bh > 0.05)) return null;
 
-    const core = inRange(bx0 - CORE_EXPAND, by0 - CORE_EXPAND, bx1 + CORE_EXPAND, by1 + CORE_EXPAND);
-    if (core.length < MIN_SEGS) return null;
     const pool = inRange(bx0 - POOL_EXPAND, by0 - POOL_EXPAND, bx1 + POOL_EXPAND, by1 + POOL_EXPAND);
 
-    /* コアの線を端点の近さでつなぐ（union-find） */
-    const par = new Int32Array(core.length);
-    for (let j = 0; j < core.length; j++) par[j] = j;
-    const find = a => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
-    const union = (a, b2) => { a = find(a); b2 = find(b2); if (a !== b2) par[a] = b2; };
-    {
-      const grid = new Map();
-      core.forEach((segIdx, j) => {
-        const s = S[segIdx];
-        [[s[0], s[1]], [s[2], s[3]]].forEach(([x, y]) => {
-          const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
-          for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
-            const arr = grid.get(gx + ':' + gy); if (!arr) continue;
-            for (const o of arr) {
-              const dx = o.x - x, dy = o.y - y;
-              if (dx * dx + dy * dy <= TOL * TOL) union(j, o.j);
+    /* 集まりを作って受け入れ判定をする。expand はコアの範囲の広げ量、
+     * ref は inLen と受け入れ判定の基準にする箱（通常は器具の箱そのもの）。
+     * candDom（tier3 の再試行だけ）: tier2 の支配率の分母を、候補として残った
+     * 集まり（線数・長さの下限を満たす物）の inLen 合計にする。広げた箱では
+     * 寸法線などの細切れが中点だけ箱に入って分母を膨らませ、本体が支配率で
+     * 落ちることがあるため（日本モウルドの丸椅子4件：本体4.27mに対し合計7.27m、
+     * 支配率0.587で 0.60 に届かなかった）。細切れは候補にもならない物なので、
+     * 「箱の主役はどれか」の判定からは外す。tier1/2（通常経路）では従来どおり
+     * 全線を分母にする。
+     * 戻り値: { c, tier } または null */
+    const attempt = (expand, ref, candDom = false) => {
+      const core = inRange(ref.x0 - expand, ref.y0 - expand, ref.x1 + expand, ref.y1 + expand);
+      if (core.length < MIN_SEGS) return null;
+
+      /* コアの線を端点の近さでつなぐ（union-find） */
+      const par = new Int32Array(core.length);
+      for (let j = 0; j < core.length; j++) par[j] = j;
+      const find = a => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+      const union = (a, b2) => { a = find(a); b2 = find(b2); if (a !== b2) par[a] = b2; };
+      {
+        const grid = new Map();
+        core.forEach((segIdx, j) => {
+          const s = S[segIdx];
+          [[s[0], s[1]], [s[2], s[3]]].forEach(([x, y]) => {
+            const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+            for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+              const arr = grid.get(gx + ':' + gy); if (!arr) continue;
+              for (const o of arr) {
+                const dx = o.x - x, dy = o.y - y;
+                if (dx * dx + dy * dy <= TOL * TOL) union(j, o.j);
+              }
             }
-          }
-          const k = cellKey(x, y, CELL);
-          let arr = grid.get(k); if (!arr) { arr = []; grid.set(k, arr); }
-          arr.push({ x, y, j });
+            const k = cellKey(x, y, CELL);
+            let arr = grid.get(k); if (!arr) { arr = []; grid.set(k, arr); }
+            arr.push({ x, y, j });
+          });
         });
+      }
+
+      /* 集まりごとに外形と長さを出す。inLen は「中点が基準箱＋20mm の中」の線だけの長さ */
+      const ix0 = ref.x0 - 0.02, ix1 = ref.x1 + 0.02, iy0 = ref.y0 - 0.02, iy1 = ref.y1 + 0.02;
+      const comps = new Map();
+      let totalInLen = 0;
+      core.forEach((segIdx, j) => {
+        const s = S[segIdx], mx = (s[0] + s[2]) / 2, my = (s[1] + s[3]) / 2;
+        const inside = mx >= ix0 && mx <= ix1 && my >= iy0 && my <= iy1;
+        if (inside) totalInLen += segLen[segIdx];
+        const r = find(j);
+        let c = comps.get(r);
+        if (!c) { c = { segs: [], x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, len: 0, inLen: 0 }; comps.set(r, c); }
+        c.segs.push(segIdx);
+        c.x0 = Math.min(c.x0, s[0], s[2]); c.x1 = Math.max(c.x1, s[0], s[2]);
+        c.y0 = Math.min(c.y0, s[1], s[3]); c.y1 = Math.max(c.y1, s[1], s[3]);
+        c.len += segLen[segIdx];
+        if (inside) c.inLen += segLen[segIdx];
       });
-    }
+      if (!(totalInLen > 0)) return null;
 
-    /* 集まりごとに外形と長さを出す。inLen は「中点がボックス＋20mm の中」の線だけの長さ */
-    const ix0 = bx0 - 0.02, ix1 = bx1 + 0.02, iy0 = by0 - 0.02, iy1 = by1 + 0.02;
-    const comps = new Map();
-    let totalInLen = 0;
-    core.forEach((segIdx, j) => {
-      const s = S[segIdx], mx = (s[0] + s[2]) / 2, my = (s[1] + s[3]) / 2;
-      const inside = mx >= ix0 && mx <= ix1 && my >= iy0 && my <= iy1;
-      if (inside) totalInLen += segLen[segIdx];
-      const r = find(j);
-      let c = comps.get(r);
-      if (!c) { c = { segs: [], x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, len: 0, inLen: 0 }; comps.set(r, c); }
-      c.segs.push(segIdx);
-      c.x0 = Math.min(c.x0, s[0], s[2]); c.x1 = Math.max(c.x1, s[0], s[2]);
-      c.y0 = Math.min(c.y0, s[1], s[3]); c.y1 = Math.max(c.y1, s[1], s[3]);
-      c.len += segLen[segIdx];
-      if (inside) c.inLen += segLen[segIdx];
-    });
-    if (!(totalInLen > 0)) return null;
+      /* 受け入れ判定（上のコメントの2段） */
+      const rw = ref.x1 - ref.x0, rh = ref.y1 - ref.y0;
+      const spill = c => Math.max(ref.x0 - c.x0, c.x1 - ref.x1, ref.y0 - c.y0, c.y1 - ref.y1);
+      const sorted = [...comps.values()].filter(c => c.segs.length >= MIN_SEGS && c.len >= MIN_LEN).sort((a, b2) => b2.inLen - a.inLen);
+      for (const c of sorted) {
+        const cw = c.x1 - c.x0, ch = c.y1 - c.y0;
+        if (spill(c) <= SPILL1 && cw >= rw * COVER1 && ch >= rh * COVER1) return { c, tier: 1 };
+      }
+      if (sorted.length) {
+        const c = sorted[0];
+        const second = sorted.length > 1 ? sorted[1].inLen : 0;
+        const denom = candDom ? sorted.reduce((a, x) => a + x.inLen, 0) : totalInLen;
+        if (spill(c) <= SPILL2 && c.inLen >= denom * DOM_SHARE && second <= c.inLen * DOM_RATIO) return { c, tier: 2 };
+      }
+      return null;
+    };
 
-    /* 受け入れ判定（上のコメントの2段） */
-    const spill = c => Math.max(bx0 - c.x0, c.x1 - bx1, by0 - c.y0, c.y1 - by1);
-    let best = null;
-    const sorted = [...comps.values()].filter(c => c.segs.length >= MIN_SEGS && c.len >= MIN_LEN).sort((a, b2) => b2.inLen - a.inLen);
-    for (const c of sorted) {
-      const cw = c.x1 - c.x0, ch = c.y1 - c.y0;
-      if (spill(c) <= SPILL1 && cw >= bw * COVER1 && ch >= bh * COVER1) { best = { c, tier: 1 }; break; }
-    }
-    if (!best && sorted.length) {
-      const c = sorted[0];
-      const second = sorted.length > 1 ? sorted[1].inLen : 0;
-      if (spill(c) <= SPILL2 && c.inLen >= totalInLen * DOM_SHARE && second <= c.inLen * DOM_RATIO) best = { c, tier: 2 };
+    let best = attempt(CORE_EXPAND, { x0: bx0, y0: by0, x1: bx1, y1: by1 });
+    if (!best) {
+      /* tier3（箱が本体を切っている型、2026-12-05）：旧読み取りの箱が本体の片側を
+       * 切っていて、本体が箱の外へ大きくはみ出すために tier1/2 が落ちる場合がある
+       * （日本モウルドの丸椅子10件：箱345mm幅に対し本体515mm幅、はみ出し170mm）。
+       * 箱を広げて測り直し、本体が元の箱を幅・高さとも COVER1 以上覆う時だけ受理する。
+       * 「箱の隣の物を本体と誤る」型は、覆う割合の条件で落ちる（和式便器の件の
+       * 救済箱では本体の覆いは幅41%しかなかった）。受理する集まりは広げた箱での
+       * tier1/2 を満たした物に限る */
+      const wide = attempt(RETRY_EXPAND, { x0: bx0 - RETRY_EXPAND, y0: by0 - RETRY_EXPAND, x1: bx1 + RETRY_EXPAND, y1: by1 + RETRY_EXPAND }, true);
+      if (wide) {
+        const c = wide.c;
+        const covW = (Math.min(c.x1, bx1) - Math.max(c.x0, bx0)) / bw;
+        const covH = (Math.min(c.y1, by1) - Math.max(c.y0, by0)) / bh;
+        /* 「箱が輪郭を切っている」ことの裏付け：集まりの線が箱の境界を
+         * 内側→外側へ実際に横切っていること（閉じた輪郭を切れば横切りは2回以上）。
+         * 器具の角から外へ伸びる壁の線がくっついただけの物（和式便器の件の型）は
+         * 横切りが0回で、ここで落ちる */
+        let crossings = 0;
+        for (const si of c.segs) {
+          const s = S[si];
+          if ((s[0] - bx0) * (s[2] - bx0) < 0) { const t = (bx0 - s[0]) / (s[2] - s[0]), y = s[1] + t * (s[3] - s[1]); if (y >= by0 && y <= by1) crossings++; }
+          if ((s[0] - bx1) * (s[2] - bx1) < 0) { const t = (bx1 - s[0]) / (s[2] - s[0]), y = s[1] + t * (s[3] - s[1]); if (y >= by0 && y <= by1) crossings++; }
+          if ((s[1] - by0) * (s[3] - by0) < 0) { const t = (by0 - s[1]) / (s[3] - s[1]), x = s[0] + t * (s[2] - s[0]); if (x >= bx0 && x <= bx1) crossings++; }
+          if ((s[1] - by1) * (s[3] - by1) < 0) { const t = (by1 - s[1]) / (s[3] - s[1]), x = s[0] + t * (s[2] - s[0]); if (x >= bx0 && x <= bx1) crossings++; }
+        }
+        if (covW >= COVER1 && covH >= COVER1 && crossings >= 2) best = { c, tier: 3 };
+      }
     }
     if (!best) return null;
     return { c: best.c, tier: best.tier, pool };

@@ -417,7 +417,8 @@ export const SYM_DICT = [
      "divider_min": null,
      "straight_back": true
     },
-    "notes": "外形（矩形〜角丸）の内側にボウルの楕円が入る二重構造が特徴"
+    "inner_arc_cap": 0.8,
+    "notes": "外形（矩形〜角丸）の内側にボウルの楕円が入る二重構造が特徴。inner_arc_cap（2026-12-05）：内側の閉形が実測で確認できている物（器具経路）に限り、弧率0.8超はこのパターンの対象外（classifySymbol で除外）。実測の洗面器は弧率0.34〜0.6（CC0実測パターン群）・実図面では0.38〜0.45（三井屋ほか）で、0.87級は日本モウルドの丸椅子（515×569、外形ほぼ円＋内側閉形）だった。内形が分からない物（家具クラスタ経路）は従来どおり文脈判定に委ねる（sw.36の食堂椅子の扱いを変えない）"
    },
    {
     "origin": "rule",
@@ -1972,6 +1973,39 @@ export const SYM_DICT = [
     },
     "notes": "メーカーCAD平面の集計実測（2026-12-01、事務椅子6件・本体輪郭のみ）に基づく一般化。短辺543〜666・長辺582〜699、座面の内形あり・弧率0.31〜0.70",
     "needs_features": [
+     "innerClosed"
+    ]
+   },
+   {
+    "origin": "rule",
+    "label": "丸椅子（実測）",
+    "size_range_mm": {
+     "short": [
+      470,
+      580
+     ],
+     "long": [
+      510,
+      640
+     ]
+    },
+    "aspect_range": [
+     0.95,
+     1.3
+    ],
+    "primitives": {
+     "arc_share": [
+      0.75,
+      1
+     ],
+     "closed_outline": true,
+     "inner_closed": true,
+     "divider_min": null,
+     "straight_back": false
+    },
+    "notes": "日本モウルドの丸椅子10件の実測（2026-12-05、本体輪郭のみ：515×569・弧率0.87・内側に座面の閉形415×475＝弧率1.0）に基づく一般化。外形がほぼ円で内側閉形を持つ椅子。洗面器（カウンター・壁掛け）との切り分けは弧率（実測の洗面器は0.6以下）。家具クラスタ経路（innerClosed を渡さない）では needs_features で発火しない",
+    "needs_features": [
+     "arcShare",
      "innerClosed"
     ]
    }
@@ -4763,13 +4797,33 @@ export function classifyCluster(f, userDict = [], ctx = null, scale = 1, guard =
    * 落とした先は通常の類似と同じく文脈（promoteChair の衛生アンカー）で
    * 確定に戻れる。洋式大便器には使わない（実測で本物の便器は角の割合が
    * 0.17 前後あり、タンク側の形が効いている）。記録：work/symdict/FEATURE_HUNT_2026-11-29.md */
+  /* 椅子への付け替え（類似のまま、2026-12-05）：小便器の1位が「角の丸み」の形反証
+   * （cornerArc ≥ 0.15）で落ちる物、または寸法の安全弁（長辺 > 460）で落ちる物で、
+   * 椅子の形スコアが 0.90 以上あり、文脈の支持（確定した机に接する・列・事務系の
+   * 部屋名）があり、水回りの文脈が無い時は、表示カテゴリだけ椅子（類似）に付け替える。
+   * 確定にはしない（付け替え先も類似止まり）。
+   * 根拠の実測（5図面の gt、本体・クラスタの実線で測定）:
+   *   - 日本モウルドの椅子3件（423×502・cornerArc 0.29〜0.33・椅子スコア0.940・
+   *     確定した机に接する）がこの形で小便器に落ちていた。
+   *   - 本物の小便器（クラスタ経路）の cornerArc は最大0.009（4件）。
+   *   - 大天の円形洗面器4件（462×462・cornerArc 0.33・椅子スコア0.941）は形だけでは
+   *     上の椅子と区別がつかないが、3件は水回りの文脈、1件は支持なしで、文脈の
+   *     ゲート（支持あり・水回りなし）で全件が付け替えから外れる。
+   *   - 衛生アンカーで確定した小便器（verdict が hit に戻った物）は付け替えない。 */
+  const chairSwap = (res) => {
+    if (!res || res.category !== '小便器' || res.verdict !== 'near') return res;
+    if (!ctx || ctx.wet || !(ctx.desk || ctx.rep || ctx.office)) return res;
+    if (!(r.chairScore >= SYM_THRESHOLD)) return res;
+    if (!(f.cornerArc != null && f.cornerArc >= 0.15)) return res;
+    return { ...res, category: '椅子', score: r.chairScore, second: '小便器', secondScore: r.score, sizeVeto: null, shapeVeto: 'corner' };
+  };
   if (r.result === '小便器') {
     const veto = (f.cornerArc != null && f.cornerArc >= 0.10) ? 'corner'
       : (f.medRel != null && f.medRel >= 0.5) ? 'fabric' : null;
-    if (veto) return capBareHit(promoteChair({ verdict: "near", category: '小便器', score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore, shapeVeto: veto }, ctx), guard);
+    if (veto) return capBareHit(chairSwap(promoteChair({ verdict: "near", category: '小便器', score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore, shapeVeto: veto }, ctx)), guard);
   }
   if (r.result === "不明") return { verdict: "unknown", category: null, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore };
-  if (r.result === "要確認") return capBareHit(promoteChair({ verdict: "near", category: r.category, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore, sizeVeto: r.sizeVeto }, ctx), guard);
+  if (r.result === "要確認") return capBareHit(chairSwap(promoteChair({ verdict: "near", category: r.category, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore, sizeVeto: r.sizeVeto }, ctx)), guard);
   return capBareHit({ verdict: "hit", category: r.result, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore }, guard);
 }
 
@@ -4946,6 +5000,10 @@ export function classifySymbol(f, scale = 1, opts = null) {
    * 集約しないと、同寸法のパターンを複数持つカテゴリが「僅差チェック」をすり抜けてしまう） */
   const byCat = new Map();
   for (const e of SYM_DICT) for (const p of e.patterns) {
+    /* inner_arc_cap（2026-12-05）: 内側の閉形が実測で確認できている物に限り、
+     * 弧率が上限を超えるパターンを候補から外す。内形不明の物は対象外
+     * （家具クラスタ経路の文脈判定を変えないため） */
+    if (p.inner_arc_cap != null && ff && ff.innerClosed === true && ff.arcShare != null && ff.arcShare > p.inner_arc_cap) continue;
     const s = scorePattern(p, ff);
     if (s == null) continue;
     const cur = byCat.get(e.category);
