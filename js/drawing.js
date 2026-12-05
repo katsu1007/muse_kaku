@@ -79,6 +79,16 @@ export function faceAreas(face, h) {
   return { floor: q3(area), ceil: q3(area), wall: q3(peri * hh), perim: q3(peri), h: hh };
 }
 
+/* 区画の輪郭の外接範囲 [x0, y0, x1, y1]（簡易のプレビューで、その区画へ寄せる時に使う）。
+ * 輪郭が無い・点が無い区画は null */
+export function faceBBox(face) {
+  const P = (face && face.poly) || [];
+  if (!P.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  P.forEach(p => { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; });
+  return isFinite(x0) ? [x0, y0, x1, y1] : null;
+}
+
 /* 点が区画の輪の中にあるか（project.js の wrapsF と同じ判定） */
 const pipFace = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
 

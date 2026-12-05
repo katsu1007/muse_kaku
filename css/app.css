@@ -507,3 +507,5 @@ body.simple .content { max-width: 900px; }
 .zlist .zwhy { display: block; color: var(--warn, #d97706); }
 .zlist tr.zmuted td { opacity: .62; }
 .zlist tr.zmuted td.zopen { opacity: 1; }
+.zlist tr.zselrow td { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.zlist tr.zselrow td:first-child { box-shadow: inset 3px 0 0 var(--accent); }

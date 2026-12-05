@@ -2,7 +2,7 @@
  * 期待値は手計算。床＝区画の面積、天井＝床と同じ、壁＝周長×天井高（開口は引かない） */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { faceAreas, faceHeight, classifyFaces } from '../js/drawing.js';
+import { faceAreas, faceHeight, classifyFaces, faceBBox } from '../js/drawing.js';
 
 test('区画の面積：床・天井は面積そのもの、壁は周長×天井高', () => {
   const g = faceAreas({ area: 12.5, peri: 14 }, 2.6);
@@ -71,4 +71,16 @@ test('拾いの確かさ：outMap で除かれた区画は、その理由で除�
   const cls = classifyFaces({ faces }, new Map([[0, '表']]));
   assert.deepEqual(cls.get(0), { s: 'out', why: '表' });
   assert.equal(cls.has(1), false);   // 除かれた区画の中にあるだけでは要確認にしない
+});
+
+/* プレビューで区画へ寄せるための外接範囲（sw.79） */
+test('区画の外接範囲：輪郭の最小・最大を返す', () => {
+  assert.deepEqual(faceBBox(sq(3, 2, 5, 4, 3)), [2, 5, 6, 8]);
+  assert.deepEqual(faceBBox({ poly: [[0, 0], [-3, 2], [1, -4]] }), [-3, -4, 1, 2]);
+});
+
+test('区画の外接範囲：輪郭が無ければ null', () => {
+  assert.equal(faceBBox({}), null);
+  assert.equal(faceBBox({ poly: [] }), null);
+  assert.equal(faceBBox(null), null);
 });

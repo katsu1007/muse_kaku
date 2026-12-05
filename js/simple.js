@@ -3,11 +3,14 @@
  * sw.78：村中さんの指摘で、一覧に出す区画を「拾いが確かな物」だけに絞る。図面全体を覆う外側の区画・
  * 表題欄・表は除き（除いた件数は明示）、ほかの区画と重なる物は「要確認」に分ける（合計に入れない）。
  * 区画を選ぶと、その区画の工事内容（床・壁・天井）を単価マスターから選んで覚えられる。
+ * sw.79：村中さんの指摘（「プレビューないから、どこの区画の面積か分からない」）で、一覧と工事パネルに
+ * 図面のプレビュー（詳細側の planView を再利用）を付け、行⇔区画を結び付けた（選ぶと強調＋寄る）。
  * 既存の画面（ホーム・案件・詳細のステップ）は消さず、ここから「詳細」へ渡す。
  * CAD の読み込みは詳細と同じ readWithFixtures（器具・ドア・文字まで取る）を使う：表の検出で
  * トイレのブースなどを誤って除かないため、器具・ドアの材料が要る。PDF は今まで通り importDrawing。 */
 import { state, registerView, setTop, go, newProject, findProject, touch, opts, render, masterItems, categories } from './app.js';
-import { importDrawing, orderFaces, planCH, faceHeight, faceAreas, classifyFaces } from './drawing.js';
+import { importDrawing, orderFaces, planCH, faceHeight, faceAreas, classifyFaces, faceBBox } from './drawing.js';
+import { planView } from './planview.js';
 import { readWithFixtures } from './legacy.js';
 import { rescueFixtures, mergeFixtures } from './fixrescue.js';
 import { analyzeAll as analyzeFrame } from './reader2/index.js';
@@ -45,6 +48,18 @@ function zoneClassOf(d) {
   });
   return cls;
 }
+
+/* 分類 → プレビュー（planView）の印。詳細側と同じ見た目にする：部屋ではない区画は字も塗りも出さず、
+ * 要確認は点線の警告枠。選んだ区画は planView 側で印より先に強調される */
+function zoneMarks(cls) {
+  const marks = {};
+  cls.forEach((c, i) => { marks[i] = c.s === 'out' ? { s: 'out', hide: true } : { s: 'hold' }; });
+  return marks;
+}
+
+/* 一覧で選んでいる区画と、プレビューの拡大・位置（描き直しをまたいで覚える。案件が変わったら忘れる） */
+let zsel = { pid: null, i: null };
+let zpvView = null, zpvKeep = null;
 
 /* ---------- 入口：ファイルを開く ---------- */
 registerView('start', async el => {
@@ -132,12 +147,23 @@ function openZoneWork(p, faceI) {
   const m = modal({
     title: `${f.name || `区画 ${f.no || ''}`} の工事`,
     body: `
+      <div id="zwPv" style="margin-bottom:12px"></div>
       <div class="sub" style="margin-bottom:12px">床 ${fmt(ar.floor)} ㎡・壁 ${fmt(ar.wall)} ㎡・天井 ${fmt(ar.ceil)} ㎡（天井高 ${fh.h}m）</div>
       ${WORK_PARTS.map(([part, label]) => `<div class="row" style="gap:8px;margin-bottom:10px;align-items:center"><b style="width:76px;flex:none;white-space:nowrap">${label}の工事</b>${selHtml(part, cur[part] || '')}<span class="small muted" style="white-space:nowrap">数量 ${fmt(qty[part])} ㎡</span></div>`).join('')}
       <p class="small muted" style="margin:4px 0 0">選んだ工事はこの区画に覚えます。数量は、その部位の面積です。見積への反映は「詳細（仕上げ・見積）」で行います。</p>`,
     foot: `<button class="btn primary" data-close>閉じる</button>`,
     onClose: () => { state.keepScroll = true; render(); }
   });
+  /* 対象の区画が光ったプレビューを、パネルの上に差し込む（どの区画の工事か迷わないため）。
+   * 描画は詳細側の planView をそのまま使う。選んだ区画へ寄せて出す */
+  const pvBox = m.el.querySelector('#zwPv');
+  if (pvBox) {
+    try {
+      const marks = zoneMarks(zoneClassOf(d));
+      const view = planView(pvBox, plan, { selected: () => new Set([faceI]), marks: () => marks });
+      const bb = faceBBox(f); if (bb) view.zoomTo(bb);
+    } catch (e) { console.warn('工事パネルのプレビューに失敗', e); pvBox.remove(); }
+  }
   m.el.querySelectorAll('.zwsel').forEach(sel => {
     sel.onchange = () => {
       const zw = { ...(d.zoneWork || {}) }, z = { ...(zw[faceI] || {}) };
@@ -160,6 +186,9 @@ registerView('zones', async (el, route) => {
     return;
   }
   const plan = d.plan, defH = opts().ceilH, M = masterItems();
+  /* プレビューの拡大・位置と、選んでいる区画は描き直しをまたいで覚える（案件が変わったら忘れる） */
+  if (zsel.pid !== p.id) { zsel = { pid: p.id, i: null }; zpvView = null; zpvKeep = null; }
+  else if (zpvView) { try { zpvKeep = zpvView.keep(); } catch (e) { zpvKeep = null; } }
   const cls = zoneClassOf(d);
   const rows = plan.faces.map(f => {
     const fh = faceHeight(plan, f, d.zoneH, defH);
@@ -173,14 +202,14 @@ registerView('zones', async (el, route) => {
     const names = WORK_PARTS.map(([k, l]) => { const it = z[k] && M.find(i => i.id === z[k]); return it ? `${l}：${it.name}` : ''; }).filter(Boolean);
     return names.length ? `<small class="zwork">${esc(names.join('／'))}</small>` : '';
   };
-  const rowHtml = (r, muted) => `<tr${muted ? ' class="zmuted"' : ''}>
+  const rowHtml = (r, muted) => { const rc = [muted ? 'zmuted' : '', zsel.i === r.f.i ? 'zselrow' : ''].filter(Boolean).join(' '); return `<tr data-zrow="${r.f.i}"${rc ? ` class="${rc}"` : ''}>
         <td class="pname zopen" data-zopen="${r.f.i}" title="工事を選ぶ"><b>${esc(r.f.name || `区画 ${r.f.no || ''}`)}</b>${r.f.name ? `<small>区画 ${r.f.no || ''}</small>` : ''}${workLine(r.f)}${r.c ? `<small class="zwhy">${esc(r.c.why)}</small>` : ''}</td>
         <td class="r num">${fmt(r.floor)}</td>
         <td class="r num">${fmt(r.wall)}</td>
         <td class="r num">${fmt(r.ceil)}</td>
         <td class="r"><div class="unitwrap" style="justify-content:flex-end"><input class="in num zhin" inputmode="decimal" type="number" step="0.01" min="0" data-face="${r.f.i}" value="${r.h}" aria-label="天井高"><span>m</span></div><small class="muted" style="display:block;text-align:right">${SRC_LABEL[r.src]}</small></td>
         <td class="r num hide-m">${fmt(r.perim)}</td>
-      </tr>`;
+      </tr>`; };
   const thead = `<thead><tr><th>区画（タップで工事を選ぶ）</th><th class="r">床 ㎡</th><th class="r">壁 ㎡</th><th class="r">天井 ㎡</th><th class="r">天井高 m</th><th class="r hide-m">周りの長さ m</th></tr></thead>`;
   el.innerHTML = `
     <div class="card" style="margin-bottom:14px">
@@ -197,13 +226,17 @@ registerView('zones', async (el, route) => {
       </div>
       ${outRows.length ? `<p class="small muted" style="margin:10px 0 0">図面の外枠・表など ${outRows.length} 件は、部屋ではないので除いてあります。</p>` : ''}
     </div>
+    <div class="card" style="margin-bottom:14px">
+      <div id="zonePv"></div>
+      <p class="small muted" style="margin:8px 0 0">図面のプレビューです。一覧の行を選ぶと、その区画がここで光って近づきます。プレビューの区画をタップしても、一覧の行が選ばれます。要確認の区画は、点線の枠で出ます。</p>
+    </div>
     <div class="tablewrap"><table class="list zlist">
       ${thead}
       <tbody>${okRows.map(r => rowHtml(r, false)).join('')}</tbody>
     </table></div>
     ${chkRows.length ? `
     <h3 style="margin:20px 0 6px">要確認の区画（${chkRows.length} 件）</h3>
-    <p class="small muted" style="margin:0 0 8px">拾いが確かでない区画です。ほかの区画と重なっているため、そのまま足すと二重に数えます。合計には入れていません。確かめる時は「詳細」で図面を見てください。</p>
+    <p class="small muted" style="margin:0 0 8px">拾いが確かでない区画です。ほかの区画と重なっているため、そのまま足すと二重に数えます。合計には入れていません。行を選ぶと、上のプレビューで場所が分かります（点線の枠の所です）。</p>
     <div class="tablewrap"><table class="list zlist">
       ${thead}
       <tbody>${chkRows.map(r => rowHtml(r, true)).join('')}</tbody>
@@ -223,4 +256,34 @@ registerView('zones', async (el, route) => {
   el.querySelectorAll('[data-zopen]').forEach(td => {
     td.onclick = () => openZoneWork(p, +td.dataset.zopen);
   });
+  /* ---- プレビューと行の結び付け（sw.79） ---- */
+  const pvBox = $('#zonePv', el);
+  zpvView = null;
+  if (pvBox) {
+    const marks = zoneMarks(cls);
+    const selectZone = (i, fromPv, toPv) => {
+      zsel = { pid: p.id, i };
+      el.querySelectorAll('[data-zrow]').forEach(tr => tr.classList.toggle('zselrow', +tr.dataset.zrow === i));
+      if (zpvView) {
+        zpvView.paint();
+        const f = plan.faces.find(x => x.i === i), bb = f && faceBBox(f);
+        if (bb) zpvView.zoomTo(bb);
+      }
+      /* 選んだ物が見える所まで画面を寄せる：プレビューから選んだら行へ、行から選んだらプレビューへ。
+       * 名前をタップした時は工事パネル（そちらにもプレビューがある）が出るので、後ろの一覧は動かさない */
+      if (fromPv) { const tr = el.querySelector(`[data-zrow="${i}"]`); if (tr) tr.scrollIntoView({ block: 'nearest' }); }
+      else if (toPv) pvBox.scrollIntoView({ block: 'nearest' });
+    };
+    el.querySelectorAll('[data-zrow]').forEach(tr => {
+      tr.addEventListener('click', e => { if (e.target.closest('input, select, a, button')) return; selectZone(+tr.dataset.zrow, false, !e.target.closest('[data-zopen]')); });
+    });
+    try {
+      zpvView = planView(pvBox, plan, {
+        keep: zpvKeep,
+        selected: () => new Set(zsel.i != null ? [zsel.i] : []),
+        marks: () => marks,
+        onTap: i => { if (typeof i !== 'number') return; const c = cls.get(i); if (c && c.s === 'out') return; selectZone(i, true); }
+      });
+    } catch (e) { console.warn('区画のプレビューに失敗', e); pvBox.closest('.card').remove(); }
+  }
 });
