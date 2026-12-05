@@ -79,6 +79,48 @@ export function faceAreas(face, h) {
   return { floor: q3(area), ceil: q3(area), wall: q3(peri * hh), perim: q3(peri), h: hh };
 }
 
+/* 点が区画の輪の中にあるか（project.js の wrapsF と同じ判定） */
+const pipFace = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+
+/* 区画の拾いの確かさ（簡易の一覧用）。詳細側の扱いに寄せた幾何の判定で、面積の計算は変えない。
+ * outMap（解析の印・表の検出で「部屋ではない」とされた区画 i → 理由の言葉）をまず除く。
+ * 残りから、図面全体を覆う外側の区画を除く：ほかの区画の中心を中に含む物（project.js の
+ * wrapsF と同じ数え方）で、含む数が10以上、または2以上かつ面積300㎡以上のシート級の物だけ。
+ * （実測：シートの外枠は含む数15〜83・面積511㎡以上。大きな部屋が机の区画を数個含む程度では除かない）
+ * 残った区画同士で、ほかの区画の中に入っている物・重なり合う物は「要確認」にする
+ * （両方をそのまま足すと二重に数えるため。入れる側の区画は確かのまま残す）。
+ * 戻り値：Map（区画 i → { s: 'out' | 'check', why }）。入っていない区画は確かとみる */
+export function classifyFaces(plan, outMap = new Map()) {
+  const F = ((plan && plan.faces) || []).filter(f => f && f.poly && f.poly.length >= 3);
+  const C = new Map(F.map(f => {
+    if (Number.isFinite(f.cx) && Number.isFinite(f.cy)) return [f.i, [f.cx, f.cy]];
+    let x = 0, y = 0; f.poly.forEach(p => { x += p[0]; y += p[1]; });
+    return [f.i, [x / f.poly.length, y / f.poly.length]];
+  }));
+  const res = new Map();
+  outMap.forEach((why, i) => { if (C.has(i)) res.set(i, { s: 'out', why: String(why || '部屋ではない') }); });
+  const insideCount = f => { let k = 0; for (const o of F) { if (o === f || !(o.area < f.area)) continue; const oc = C.get(o.i); if (pipFace(oc[0], oc[1], f.poly)) k++; } return k; };
+  F.forEach(f => {
+    if (res.has(f.i)) return;
+    const k = insideCount(f);
+    if (k >= 10 || (k >= 2 && (Number(f.area) || 0) >= 300)) res.set(f.i, { s: 'out', why: '図面全体を覆う外側の区画' });
+  });
+  const rest = F.filter(f => !res.has(f.i));
+  const put = (f, why) => { if (!res.has(f.i)) res.set(f.i, { s: 'check', why }); };
+  for (const a of rest) for (const b of rest) {
+    if (a === b) continue;
+    const ac = C.get(a.i), bc = C.get(b.i);
+    const aInB = pipFace(ac[0], ac[1], b.poly), bInA = pipFace(bc[0], bc[1], a.poly);
+    if (aInB && bInA) { put(a, 'ほかの区画と重なっています'); put(b, 'ほかの区画と重なっています'); continue; }
+    if (aInB && (Number(a.area) || 0) < (Number(b.area) || 0)) { put(a, b.no ? `区画 ${b.no} の中にあります` : 'ほかの区画の中にあります'); continue; }
+    if (!aInB && !bInA) {
+      const cross = a.poly.some(p => pipFace(p[0], p[1], b.poly)) || b.poly.some(p => pipFace(p[0], p[1], a.poly));
+      if (cross) { put(a, 'ほかの区画と重なっています'); put(b, 'ほかの区画と重なっています'); }
+    }
+  }
+  return res;
+}
+
 /* 図面に書いてある天井高（面積の一番広い天井高） */
 export function planCH(plan) {
   if (!plan || !plan.faces) return 0;

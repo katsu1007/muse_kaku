@@ -2,7 +2,7 @@
  * 期待値は手計算。床＝区画の面積、天井＝床と同じ、壁＝周長×天井高（開口は引かない） */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { faceAreas, faceHeight } from '../js/drawing.js';
+import { faceAreas, faceHeight, classifyFaces } from '../js/drawing.js';
 
 test('区画の面積：床・天井は面積そのもの、壁は周長×天井高', () => {
   const g = faceAreas({ area: 12.5, peri: 14 }, 2.6);
@@ -28,4 +28,47 @@ test('天井高の優先順位：手入力 → 区画の注記 → 図面の代�
 test('天井高：手入力が 0 以下なら使わない', () => {
   const plan = { faces: [{ i: 1, area: 10, ch: 2.5 }] };
   assert.deepEqual(faceHeight(plan, { i: 1, ch: 2.5 }, { 1: 0 }, 2.4), { h: 2.5, src: 'face' });
+});
+
+/* 区画の拾いの確かさ（sw.78）：四角を作る道具 */
+const sq = (i, x, y, w, h, no) => ({ i, no, area: w * h, peri: 2 * (w + h), poly: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], cx: x + w / 2, cy: y + h / 2 });
+
+test('拾いの確かさ：図面全体を覆う外側の区画（中心を10以上含む）は除く', () => {
+  const faces = [sq(0, 0, 0, 40, 30, 1)];
+  for (let k = 0; k < 12; k++) faces.push(sq(k + 1, 1 + (k % 4) * 9, 1 + Math.floor(k / 4) * 9, 4, 4, k + 2));
+  const cls = classifyFaces({ faces });
+  assert.equal(cls.get(0).s, 'out');
+  assert.equal(cls.size, 1);   // 中の区画はどれも確か（外側に含まれるだけでは要確認にしない）
+});
+
+test('拾いの確かさ：大きな部屋が机の区画を数個含む程度では除かない', () => {
+  const faces = [sq(0, 0, 0, 10, 8, 1), sq(1, 1, 1, 2, 1, 2), sq(2, 4, 1, 2, 1, 3), sq(3, 20, 0, 5, 5, 4)];
+  const cls = classifyFaces({ faces });
+  assert.equal(cls.has(0), false);            // 入れる側の部屋は確か
+  assert.equal(cls.get(1).s, 'check');        // 中に入っている机の区画は要確認
+  assert.match(cls.get(1).why, /区画 1 の中/);
+  assert.equal(cls.get(2).s, 'check');
+  assert.equal(cls.has(3), false);
+});
+
+test('拾いの確かさ：重なり合う区画は両方とも要確認', () => {
+  const faces = [sq(0, 0, 0, 4, 4, 1), sq(1, 3, 0, 4, 4, 2), sq(2, 20, 0, 4, 4, 3)];
+  const cls = classifyFaces({ faces });
+  assert.equal(cls.get(0).s, 'check');
+  assert.equal(cls.get(1).s, 'check');
+  assert.equal(cls.has(2), false);
+});
+
+test('拾いの確かさ：同じ区画が二重にあると両方とも要確認', () => {
+  const faces = [sq(0, 0, 0, 4, 4, 1), sq(1, 0, 0, 4, 4, 2)];
+  const cls = classifyFaces({ faces });
+  assert.equal(cls.get(0).s, 'check');
+  assert.equal(cls.get(1).s, 'check');
+});
+
+test('拾いの確かさ：outMap で除かれた区画は、その理由で除かれ、相手は巻き込まない', () => {
+  const faces = [sq(0, 0, 0, 4, 4, 1), sq(1, 1, 1, 2, 2, 2)];
+  const cls = classifyFaces({ faces }, new Map([[0, '表']]));
+  assert.deepEqual(cls.get(0), { s: 'out', why: '表' });
+  assert.equal(cls.has(1), false);   // 除かれた区画の中にあるだけでは要確認にしない
 });

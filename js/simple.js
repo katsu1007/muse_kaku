@@ -1,16 +1,50 @@
-/* 簡易フロー（sw.77）：開いたら「ファイルを開く」だけの入口と、読み込んだらすぐ出る区画の一覧。
+/* 簡易フロー（sw.77〜）：開いたら「ファイルを開く」だけの入口と、読み込んだらすぐ出る区画の一覧。
  * 村中さんの指示（2026-12-05）：「まず始めにファイル読み込んで、区画ごとに床面積・壁面積・天井面積を出せるように」。
+ * sw.78：村中さんの指摘で、一覧に出す区画を「拾いが確かな物」だけに絞る。図面全体を覆う外側の区画・
+ * 表題欄・表は除き（除いた件数は明示）、ほかの区画と重なる物は「要確認」に分ける（合計に入れない）。
+ * 区画を選ぶと、その区画の工事内容（床・壁・天井）を単価マスターから選んで覚えられる。
  * 既存の画面（ホーム・案件・詳細のステップ）は消さず、ここから「詳細」へ渡す。
- * 読み込みは PDF と同じ軽い経路（js/drawing.js の importDrawing）で、案件には plan だけを持つ図面として覚える。
- * 器具・ゾーン分けなどの詳しい解析は、詳細画面の「読み直す」で今まで通り行える。 */
-import { state, registerView, setTop, go, newProject, findProject, touch, opts, render } from './app.js';
-import { importDrawing, planCH, faceHeight, faceAreas } from './drawing.js';
-import { icon, esc, fmt, toast, $ } from './ui.js';
+ * CAD の読み込みは詳細と同じ readWithFixtures（器具・ドア・文字まで取る）を使う：表の検出で
+ * トイレのブースなどを誤って除かないため、器具・ドアの材料が要る。PDF は今まで通り importDrawing。 */
+import { state, registerView, setTop, go, newProject, findProject, touch, opts, render, masterItems, categories } from './app.js';
+import { importDrawing, orderFaces, planCH, faceHeight, faceAreas, classifyFaces } from './drawing.js';
+import { readWithFixtures } from './legacy.js';
+import { rescueFixtures, mergeFixtures } from './fixrescue.js';
+import { analyzeAll as analyzeFrame } from './reader2/index.js';
+import { detectTableAreas } from './zones.js';
+import { icon, esc, fmt, toast, modal, $ } from './ui.js';
 
 /* iPhone では accept を付けるとファイルが選べなくなることがあるので付けない（project.js の DWG_ACCEPT と同じ扱い） */
 const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 const ACCEPT = IOS ? '' : '.jww,.jwc,.dxf,.pdf,application/pdf';
 const SRC_LABEL = { user: '手入力', face: '図面の注記', plan: '図面の代表値', def: '標準' };
+const OUT_LABEL = { frame: '図枠', title: '表題欄', table: '表', sheet: '使わない図', off: '区画ではない' };
+
+/* 区画の拾いの確かさ：詳細側と同じ材料（解析の印＋表の検出＋幾何）で分ける。
+ * 戻り値：Map（区画 i → { s: 'out' | 'check', why }）。入っていない区画は確か */
+function zoneClassOf(d) {
+  const plan = d.plan, outMap = new Map();
+  const A = d.analysis;
+  if (A && A.marks) Object.keys(A.marks).forEach(k => {
+    const m = A.marks[k]; if (!m || m.s !== 'out') return;
+    outMap.set(+k, OUT_LABEL[m.type] || '部屋ではない');
+  });
+  /* 表の検出は、器具・ドア・文字の材料がある時だけ走らせる（材料が無いと、格子状に並んだ
+   * トイレのブースを表と誤るため。zones.js の検出は器具・ドアのある区画をマスにしない） */
+  const texts = (d.src2 && d.src2.texts) || [], fixtures = d.fixtures || [], doors = d.doors || [];
+  if (fixtures.length || doors.length || texts.length) {
+    const ex = new Set(outMap.keys());
+    try { detectTableAreas({ faces: plan.faces || [], texts, fixtures, doors, excluded: ex }); }
+    catch (e) { console.warn('表の検出に失敗', e); }
+    ex.forEach(i => { if (!outMap.has(i)) outMap.set(i, '表'); });
+  }
+  const cls = classifyFaces(plan, outMap);
+  /* 解析の「保留」の印（決めきれない区画）は、幾何で確かになった物にも要確認として足す */
+  if (A && A.marks) Object.keys(A.marks).forEach(k => {
+    const m = A.marks[k]; if (m && m.s === 'hold' && !cls.has(+k)) cls.set(+k, { s: 'check', why: '決めきれない区画です' });
+  });
+  return cls;
+}
 
 /* ---------- 入口：ファイルを開く ---------- */
 registerView('start', async el => {
@@ -34,13 +68,40 @@ registerView('start', async el => {
     const files = [...fi.files]; if (!files.length) return;
     const img = files.find(f => /^image\//.test(f.type)) && !files.find(f => /\.(jww|jwc|dxf|pdf)$/i.test(f.name));
     if (img) { toast('写真・画像は、詳細画面の「寸法・なぞって間取りを作る」で使えます。案件の一覧から新しい案件を作ってください', { ms: 8000 }); fi.value = ''; return; }
+    const cad = files.find(f => /\.(jww|jwc|dxf)$/i.test(f.name));
     st.innerHTML = '<span class="kspin" aria-hidden="true"></span>図面を読み込んでいます…';
     try {
-      const res = await importDrawing(files);
-      if (!res.plan || !res.plan.faces.length) { st.textContent = ''; toast(res.message || '部屋の区画が見つかりませんでした', { bad: true, ms: 8000 }); fi.value = ''; return; }
-      const p = newProject();
-      p.name = (files[0].name || '').replace(/\.[^.]+$/, '');
-      p.drawing = { fileName: files.map(f => f.name).join('、'), at: Date.now(), plan: res.plan, fixtures: null, open: null, doors: [], doorPairs: [], fixG: '', fixGd: '', dims: [], dimCheck: null, unitEst: null };
+      let p = null;
+      if (cad) {
+        /* 詳細と同じ読み取り（器具・ドア・文字まで）。拾いの確かさを分ける材料になる */
+        const res = await readWithFixtures(cad, { step: msg => { st.innerHTML = `<span class="kspin" aria-hidden="true"></span>${esc(msg)}…`; } });
+        if (!res.plan || !res.plan.faces.length) { st.textContent = ''; toast(res.message || '部屋の区画が見つかりませんでした', { bad: true, ms: 8000 }); fi.value = ''; return; }
+        orderFaces(res.plan); res.plan.order = 2;
+        /* 器具の救済（詳細側と同じ）：壁のレイヤーに埋もれた器具を拾い直す。表の検出で
+         * ブースを守る材料にもなるので、解析の前に行う */
+        let allFixtures = res.fixtures || null;
+        if (res.rescue && res.rescue.ents && res.rescue.ents.length) {
+          try {
+            const rescued = rescueFixtures(res.rescue.ents, res.plan, res.rescue.rot || 0, res.fixtures || [], res.rescue.roles || {});
+            if (rescued.length) allFixtures = mergeFixtures(res.fixtures || [], rescued);
+          } catch (e) { console.warn('器具の救済に失敗', e); }
+        }
+        /* 案件は読み込みが成功してから作る（失敗した時に空の案件を残さない） */
+        p = newProject();
+        p.name = (cad.name || '').replace(/\.[^.]+$/, '');
+        p.drawing = { fileName: cad.name, at: Date.now(), plan: res.plan, fixtures: allFixtures, open: res.open || null, doors: res.doorList || [], doorPairs: [], fixG: res.fixG || '', fixGd: res.fixGd || '', dims: [], dimCheck: null, unitEst: (res.plan && res.plan.unitEst) || null };
+        /* 解析の材料（文字・長い線・ドア）は、詳細側と同じ形で覚えておく */
+        p.drawing.src2 = { texts: res.texts || [], rawTexts: res.rawTexts || null, segs: (res.longSegs && res.longSegs.length) ? res.longSegs : [], doors: res.doorList || [] };
+        /* 新しい読み取り（js/reader2）：図枠・表・表題欄の印。拾いの確かさを分けるのに使う */
+        try { p.drawing.analysis = analyzeFrame({ segs: (res.longSegs && res.longSegs.length) ? res.longSegs : res.plan.segs, faces: res.plan.faces, texts: res.texts || [], fixtures: allFixtures || [], doors: res.doorList || [] }); }
+        catch (e) { console.warn('新しい読み取りの解析に失敗', e); }
+      } else {
+        const res = await importDrawing(files);
+        if (!res.plan || !res.plan.faces.length) { st.textContent = ''; toast(res.message || '部屋の区画が見つかりませんでした', { bad: true, ms: 8000 }); fi.value = ''; return; }
+        p = newProject();
+        p.name = (files[0].name || '').replace(/\.[^.]+$/, '');
+        p.drawing = { fileName: files.map(f => f.name).join('、'), at: Date.now(), plan: res.plan, fixtures: null, open: null, doors: [], doorPairs: [], fixG: '', fixGd: '', dims: [], dimCheck: null, unitEst: null };
+      }
       touch(p);
       go('#/zones/' + encodeURIComponent(p.id));
     } catch (e) {
@@ -50,6 +111,43 @@ registerView('start', async el => {
     }
   };
 });
+
+/* ---------- 区画→工事内容の選択 ---------- */
+const WORK_PARTS = [['floor', '床'], ['wall', '壁'], ['ceil', '天井']];
+function openZoneWork(p, faceI) {
+  const d = p.drawing, plan = d.plan, f = (plan.faces || []).find(x => x.i === faceI);
+  if (!f) return;
+  const fh = faceHeight(plan, f, d.zoneH, opts().ceilH), ar = faceAreas(f, fh.h);
+  const M = masterItems(), CATS = categories();
+  const cur = (d.zoneWork && d.zoneWork[faceI]) || {};
+  const selHtml = (part, val) => {
+    const items = M.filter(i => i.measure === part);
+    const groups = CATS.map(([k, name]) => {
+      const its = items.filter(i => i.cat === k); if (!its.length) return '';
+      return `<optgroup label="${esc(name)}">${its.map(i => `<option value="${esc(i.id)}"${i.id === val ? ' selected' : ''}>${esc(i.name)}${i.spec ? ` ${esc(i.spec)}` : ''}</option>`).join('')}</optgroup>`;
+    }).join('');
+    return `<select class="in zwsel" data-part="${part}" style="flex:1;min-width:0"><option value="">（選ばない）</option>${groups}</select>`;
+  };
+  const qty = { floor: ar.floor, wall: ar.wall, ceil: ar.ceil };
+  const m = modal({
+    title: `${f.name || `区画 ${f.no || ''}`} の工事`,
+    body: `
+      <div class="sub" style="margin-bottom:12px">床 ${fmt(ar.floor)} ㎡・壁 ${fmt(ar.wall)} ㎡・天井 ${fmt(ar.ceil)} ㎡（天井高 ${fh.h}m）</div>
+      ${WORK_PARTS.map(([part, label]) => `<div class="row" style="gap:8px;margin-bottom:10px;align-items:center"><b style="width:76px;flex:none;white-space:nowrap">${label}の工事</b>${selHtml(part, cur[part] || '')}<span class="small muted" style="white-space:nowrap">数量 ${fmt(qty[part])} ㎡</span></div>`).join('')}
+      <p class="small muted" style="margin:4px 0 0">選んだ工事はこの区画に覚えます。数量は、その部位の面積です。見積への反映は「詳細（仕上げ・見積）」で行います。</p>`,
+    foot: `<button class="btn primary" data-close>閉じる</button>`,
+    onClose: () => { state.keepScroll = true; render(); }
+  });
+  m.el.querySelectorAll('.zwsel').forEach(sel => {
+    sel.onchange = () => {
+      const zw = { ...(d.zoneWork || {}) }, z = { ...(zw[faceI] || {}) };
+      if (sel.value) z[sel.dataset.part] = sel.value; else delete z[sel.dataset.part];
+      if (Object.keys(z).length) zw[faceI] = z; else delete zw[faceI];
+      d.zoneWork = zw;
+      touch(p);
+    };
+  });
+}
 
 /* ---------- 区画の一覧：床・壁・天井 ---------- */
 registerView('zones', async (el, route) => {
@@ -61,18 +159,34 @@ registerView('zones', async (el, route) => {
     el.innerHTML = `<div class="empty"><b>まだ図面が入っていません</b><p class="muted">図面ファイルを開くと、区画の一覧が出ます。</p><a class="btn primary" href="#/">ファイルを開く</a></div>`;
     return;
   }
-  const plan = d.plan, defH = opts().ceilH;
+  const plan = d.plan, defH = opts().ceilH, M = masterItems();
+  const cls = zoneClassOf(d);
   const rows = plan.faces.map(f => {
     const fh = faceHeight(plan, f, d.zoneH, defH);
-    return { f, ...fh, ...faceAreas(f, fh.h) };
+    return { f, ...fh, ...faceAreas(f, fh.h), c: cls.get(f.i) || null };
   });
-  const tot = rows.reduce((s, r) => ({ floor: s.floor + r.floor, wall: s.wall + r.wall, ceil: s.ceil + r.ceil }), { floor: 0, wall: 0, ceil: 0 });
+  const okRows = rows.filter(r => !r.c), chkRows = rows.filter(r => r.c && r.c.s === 'check'), outRows = rows.filter(r => r.c && r.c.s === 'out');
+  const tot = okRows.reduce((s, r) => ({ floor: s.floor + r.floor, wall: s.wall + r.wall, ceil: s.ceil + r.ceil }), { floor: 0, wall: 0, ceil: 0 });
   const r2 = v => Math.round(v * 100) / 100;
+  const workLine = f => {
+    const z = d.zoneWork && d.zoneWork[f.i]; if (!z) return '';
+    const names = WORK_PARTS.map(([k, l]) => { const it = z[k] && M.find(i => i.id === z[k]); return it ? `${l}：${it.name}` : ''; }).filter(Boolean);
+    return names.length ? `<small class="zwork">${esc(names.join('／'))}</small>` : '';
+  };
+  const rowHtml = (r, muted) => `<tr${muted ? ' class="zmuted"' : ''}>
+        <td class="pname zopen" data-zopen="${r.f.i}" title="工事を選ぶ"><b>${esc(r.f.name || `区画 ${r.f.no || ''}`)}</b>${r.f.name ? `<small>区画 ${r.f.no || ''}</small>` : ''}${workLine(r.f)}${r.c ? `<small class="zwhy">${esc(r.c.why)}</small>` : ''}</td>
+        <td class="r num">${fmt(r.floor)}</td>
+        <td class="r num">${fmt(r.wall)}</td>
+        <td class="r num">${fmt(r.ceil)}</td>
+        <td class="r"><div class="unitwrap" style="justify-content:flex-end"><input class="in num zhin" inputmode="decimal" type="number" step="0.01" min="0" data-face="${r.f.i}" value="${r.h}" aria-label="天井高"><span>m</span></div><small class="muted" style="display:block;text-align:right">${SRC_LABEL[r.src]}</small></td>
+        <td class="r num hide-m">${fmt(r.perim)}</td>
+      </tr>`;
+  const thead = `<thead><tr><th>区画（タップで工事を選ぶ）</th><th class="r">床 ㎡</th><th class="r">壁 ㎡</th><th class="r">天井 ㎡</th><th class="r">天井高 m</th><th class="r hide-m">周りの長さ m</th></tr></thead>`;
   el.innerHTML = `
     <div class="card" style="margin-bottom:14px">
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-start">
         <div style="flex:1;min-width:220px"><h2 style="margin:0 0 4px">${icon('layers').replace('<svg', '<svg style="width:18px;height:18px;vertical-align:-3px"')} ${esc(d.fileName || p.name || '図面')}</h2>
-          <div class="sub" style="margin:0">区画 ${rows.length} 個${planCH(plan) ? `・図面の天井高 ${planCH(plan)}m` : ''}。壁の面積は「周りの長さ × 天井高」で、ドア・窓は引いていません（引くのは詳細の部屋計算です）。</div></div>
+          <div class="sub" style="margin:0">区画 ${okRows.length} 個${chkRows.length ? `・要確認 ${chkRows.length} 件` : ''}${planCH(plan) ? `・図面の天井高 ${planCH(plan)}m` : ''}。合計は、拾いが確かな区画だけの合計です。壁の面積は「周りの長さ × 天井高」で、ドア・窓は引いていません（引くのは詳細の部屋計算です）。</div></div>
         <a class="btn primary" href="#/p/${encodeURIComponent(p.id)}/2">${icon('next')}詳細（仕上げ・見積）</a>
         <a class="btn" href="#/">別のファイルを開く</a>
       </div>
@@ -81,19 +195,20 @@ registerView('zones', async (el, route) => {
         <span class="rt"><i>壁 合計</i><b>${fmt(r2(tot.wall))}</b><u>㎡</u></span>
         <span class="rt"><i>天井 合計</i><b>${fmt(r2(tot.ceil))}</b><u>㎡</u></span>
       </div>
+      ${outRows.length ? `<p class="small muted" style="margin:10px 0 0">図面の外枠・表など ${outRows.length} 件は、部屋ではないので除いてあります。</p>` : ''}
     </div>
     <div class="tablewrap"><table class="list zlist">
-      <thead><tr><th>区画</th><th class="r">床 ㎡</th><th class="r">壁 ㎡</th><th class="r">天井 ㎡</th><th class="r">天井高 m</th><th class="r hide-m">周りの長さ m</th></tr></thead>
-      <tbody>${rows.map(r => `<tr>
-        <td class="pname"><b>${esc(r.f.name || `区画 ${r.f.no || ''}`)}</b>${r.f.name ? `<small>区画 ${r.f.no || ''}</small>` : ''}</td>
-        <td class="r num">${fmt(r.floor)}</td>
-        <td class="r num">${fmt(r.wall)}</td>
-        <td class="r num">${fmt(r.ceil)}</td>
-        <td class="r"><div class="unitwrap" style="justify-content:flex-end"><input class="in num zhin" inputmode="decimal" type="number" step="0.01" min="0" data-face="${r.f.i}" value="${r.h}" aria-label="天井高"><span>m</span></div><small class="muted" style="display:block;text-align:right">${SRC_LABEL[r.src]}</small></td>
-        <td class="r num hide-m">${fmt(r.perim)}</td>
-      </tr>`).join('')}</tbody>
+      ${thead}
+      <tbody>${okRows.map(r => rowHtml(r, false)).join('')}</tbody>
     </table></div>
-    <p class="small muted" style="margin-top:10px">天井高は区画ごとに直せます（直した値はこの案件に覚えます）。天井の面積は床と同じです。</p>`;
+    ${chkRows.length ? `
+    <h3 style="margin:20px 0 6px">要確認の区画（${chkRows.length} 件）</h3>
+    <p class="small muted" style="margin:0 0 8px">拾いが確かでない区画です。ほかの区画と重なっているため、そのまま足すと二重に数えます。合計には入れていません。確かめる時は「詳細」で図面を見てください。</p>
+    <div class="tablewrap"><table class="list zlist">
+      ${thead}
+      <tbody>${chkRows.map(r => rowHtml(r, true)).join('')}</tbody>
+    </table></div>` : ''}
+    <p class="small muted" style="margin-top:10px">天井高は区画ごとに直せます（直した値はこの案件に覚えます）。天井の面積は床と同じです。区画をタップすると、その区画の工事内容を選べます。</p>`;
   el.querySelectorAll('.zhin').forEach(inp => {
     inp.onchange = () => {
       const v = parseFloat(inp.value);
@@ -104,5 +219,8 @@ registerView('zones', async (el, route) => {
       state.keepScroll = true;   // 一覧の下の方を直しても、先頭に戻らないように
       render();
     };
+  });
+  el.querySelectorAll('[data-zopen]').forEach(td => {
+    td.onclick = () => openZoneWork(p, +td.dataset.zopen);
   });
 });

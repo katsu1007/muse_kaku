@@ -502,3 +502,8 @@ body.simple .content { max-width: 900px; }
 .ztot { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .zlist .unitwrap { display: inline-block; }
 .zlist .zhin { width: 108px; text-align: right; padding-right: 32px; }
+.zlist .zopen { cursor: pointer; }
+.zlist .zwork { display: block; color: var(--accent); }
+.zlist .zwhy { display: block; color: var(--warn, #d97706); }
+.zlist tr.zmuted td { opacity: .62; }
+.zlist tr.zmuted td.zopen { opacity: 1; }
