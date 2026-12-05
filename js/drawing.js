@@ -89,6 +89,21 @@ export function faceBBox(face) {
   return isFinite(x0) ? [x0, y0, x1, y1] : null;
 }
 
+/* 区画の工事内容（簡易フローの zoneWork）の保存形をそろえる：部位ごとに品目 id の配列にする。
+ * sw.78/79 は部位ごとに1つだけ（文字列）で保存していたので、文字列は1要素の配列として扱い、
+ * 移行で選んだ内容を失わない。空・重複・文字列でない物は落とす。部位以外のキーは持たない */
+export function normZoneWork(z) {
+  const out = {};
+  if (!z || typeof z !== 'object') return out;
+  for (const k of ['floor', 'wall', 'ceil']) {
+    const v = z[k];
+    const arr = (Array.isArray(v) ? v : (v ? [v] : [])).filter(x => typeof x === 'string' && !!x);
+    const ded = [...new Set(arr)];
+    if (ded.length) out[k] = ded;
+  }
+  return out;
+}
+
 /* 点が区画の輪の中にあるか（project.js の wrapsF と同じ判定） */
 const pipFace = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
 

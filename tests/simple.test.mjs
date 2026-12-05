@@ -2,7 +2,7 @@
  * 期待値は手計算。床＝区画の面積、天井＝床と同じ、壁＝周長×天井高（開口は引かない） */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { faceAreas, faceHeight, classifyFaces, faceBBox } from '../js/drawing.js';
+import { faceAreas, faceHeight, classifyFaces, faceBBox, normZoneWork } from '../js/drawing.js';
 
 test('区画の面積：床・天井は面積そのもの、壁は周長×天井高', () => {
   const g = faceAreas({ area: 12.5, peri: 14 }, 2.6);
@@ -83,4 +83,24 @@ test('区画の外接範囲：輪郭が無ければ null', () => {
   assert.equal(faceBBox({}), null);
   assert.equal(faceBBox({ poly: [] }), null);
   assert.equal(faceBBox(null), null);
+});
+
+/* 工事内容の保存形（sw.80）：部位ごとに品目 id の配列。sw.78/79 の単一選択（文字列）からの移行 */
+test('工事内容の移行：文字列で保存された単一選択は、1要素の配列として読める', () => {
+  assert.deepEqual(normZoneWork({ floor: 'w-dFloor' }), { floor: ['w-dFloor'] });
+  assert.deepEqual(normZoneWork({ floor: 'a', wall: 'b', ceil: 'c' }), { floor: ['a'], wall: ['b'], ceil: ['c'] });
+});
+
+test('工事内容の移行：配列はそのまま、空と重複と文字列でない物は落とす', () => {
+  assert.deepEqual(normZoneWork({ floor: ['a', 'b'] }), { floor: ['a', 'b'] });
+  assert.deepEqual(normZoneWork({ floor: ['a', 'a', '', null, 3, 'b'] }), { floor: ['a', 'b'] });
+  assert.deepEqual(normZoneWork({ floor: [] }), {});
+  assert.deepEqual(normZoneWork({ floor: '' }), {});
+});
+
+test('工事内容の移行：壊れた値・部位以外のキーは持たない', () => {
+  assert.deepEqual(normZoneWork(null), {});
+  assert.deepEqual(normZoneWork(undefined), {});
+  assert.deepEqual(normZoneWork('w-dFloor'), {});
+  assert.deepEqual(normZoneWork({ floor: 'a', other: 'x' }), { floor: ['a'] });
 });

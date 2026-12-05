@@ -5,11 +5,14 @@
  * 区画を選ぶと、その区画の工事内容（床・壁・天井）を単価マスターから選んで覚えられる。
  * sw.79：村中さんの指摘（「プレビューないから、どこの区画の面積か分からない」）で、一覧と工事パネルに
  * 図面のプレビュー（詳細側の planView を再利用）を付け、行⇔区画を結び付けた（選ぶと強調＋寄る）。
+ * sw.80：村中さんの訂正（「解体項目を増やしたい」は項目の追加ではなく選び方の話）で、工事内容を
+ * 部位ごとに複数選べるようにした（＋で選択欄を増やし、×で消す）。保存形は部位ごとの配列にし、
+ * sw.78/79 の単一選択（文字列）は normZoneWork で配列として読み、移行で選択を失わない。
  * 既存の画面（ホーム・案件・詳細のステップ）は消さず、ここから「詳細」へ渡す。
  * CAD の読み込みは詳細と同じ readWithFixtures（器具・ドア・文字まで取る）を使う：表の検出で
  * トイレのブースなどを誤って除かないため、器具・ドアの材料が要る。PDF は今まで通り importDrawing。 */
 import { state, registerView, setTop, go, newProject, findProject, touch, opts, render, masterItems, categories } from './app.js';
-import { importDrawing, orderFaces, planCH, faceHeight, faceAreas, classifyFaces, faceBBox } from './drawing.js';
+import { importDrawing, orderFaces, planCH, faceHeight, faceAreas, classifyFaces, faceBBox, normZoneWork } from './drawing.js';
 import { planView } from './planview.js';
 import { readWithFixtures } from './legacy.js';
 import { rescueFixtures, mergeFixtures } from './fixrescue.js';
@@ -134,23 +137,31 @@ function openZoneWork(p, faceI) {
   if (!f) return;
   const fh = faceHeight(plan, f, d.zoneH, opts().ceilH), ar = faceAreas(f, fh.h);
   const M = masterItems(), CATS = categories();
-  const cur = (d.zoneWork && d.zoneWork[faceI]) || {};
+  /* 保存済みの選択（sw.78/79 の文字列の形も、normZoneWork で配列にそろえて読む。移行で失わない） */
+  const cur = normZoneWork((d.zoneWork || {})[faceI]);
   const selHtml = (part, val) => {
     const items = M.filter(i => i.measure === part);
     const groups = CATS.map(([k, name]) => {
       const its = items.filter(i => i.cat === k); if (!its.length) return '';
       return `<optgroup label="${esc(name)}">${its.map(i => `<option value="${esc(i.id)}"${i.id === val ? ' selected' : ''}>${esc(i.name)}${i.spec ? ` ${esc(i.spec)}` : ''}</option>`).join('')}</optgroup>`;
     }).join('');
-    return `<select class="in zwsel" data-part="${part}" style="flex:1;min-width:0"><option value="">（選ばない）</option>${groups}</select>`;
+    return `<select class="in zwsel" style="flex:1;min-width:0"><option value="">（選ばない）</option>${groups}</select>`;
   };
+  const rowHtml = (part, val) => `<div class="row zwrow" style="gap:8px;margin-bottom:6px;align-items:center">${selHtml(part, val)}<button class="btn zwdel" style="flex:none;padding:2px 10px" title="この工事を消す" aria-label="この工事を消す">×</button></div>`;
   const qty = { floor: ar.floor, wall: ar.wall, ceil: ar.ceil };
   const m = modal({
     title: `${f.name || `区画 ${f.no || ''}`} の工事`,
     body: `
       <div id="zwPv" style="margin-bottom:12px"></div>
       <div class="sub" style="margin-bottom:12px">床 ${fmt(ar.floor)} ㎡・壁 ${fmt(ar.wall)} ㎡・天井 ${fmt(ar.ceil)} ㎡（天井高 ${fh.h}m）</div>
-      ${WORK_PARTS.map(([part, label]) => `<div class="row" style="gap:8px;margin-bottom:10px;align-items:center"><b style="width:76px;flex:none;white-space:nowrap">${label}の工事</b>${selHtml(part, cur[part] || '')}<span class="small muted" style="white-space:nowrap">数量 ${fmt(qty[part])} ㎡</span></div>`).join('')}
-      <p class="small muted" style="margin:4px 0 0">選んだ工事はこの区画に覚えます。数量は、その部位の面積です。見積への反映は「詳細（仕上げ・見積）」で行います。</p>`,
+      <div id="zwWork">
+      ${WORK_PARTS.map(([part, label]) => `<div class="zwpart" data-part="${part}" style="margin-bottom:14px">
+        <div class="row" style="gap:8px;align-items:center;margin-bottom:6px"><b style="width:76px;flex:none;white-space:nowrap">${label}の工事</b><span class="small muted" style="white-space:nowrap">数量は1項目ごとに ${fmt(qty[part])} ㎡</span></div>
+        <div class="zwrows">${(cur[part] && cur[part].length ? cur[part] : ['']).map(v => rowHtml(part, v)).join('')}</div>
+        <button class="btn zwadd" data-part="${part}">＋ ${label}の工事を増やす</button>
+      </div>`).join('')}
+      </div>
+      <p class="small muted" style="margin:4px 0 0">選んだ工事はこの区画に覚えます。1つの部位に複数の工事を選べます（＋で増やし、×で消します）。数量は1項目ごとに、その部位の面積です。見積への反映は「詳細（仕上げ・見積）」で行います。</p>`,
     foot: `<button class="btn primary" data-close>閉じる</button>`,
     onClose: () => { state.keepScroll = true; render(); }
   });
@@ -164,14 +175,45 @@ function openZoneWork(p, faceI) {
       const bb = faceBBox(f); if (bb) view.zoomTo(bb);
     } catch (e) { console.warn('工事パネルのプレビューに失敗', e); pvBox.remove(); }
   }
-  m.el.querySelectorAll('.zwsel').forEach(sel => {
-    sel.onchange = () => {
-      const zw = { ...(d.zoneWork || {}) }, z = { ...(zw[faceI] || {}) };
-      if (sel.value) z[sel.dataset.part] = sel.value; else delete z[sel.dataset.part];
-      if (Object.keys(z).length) zw[faceI] = z; else delete zw[faceI];
-      d.zoneWork = zw;
-      touch(p);
-    };
+  /* 選択の保存：パネル内の選択欄を部位ごとに集めて、配列の形で覚える（後から足した行も拾えるよう、
+   * まとめて workBox 側で受ける）。閉じる時に一覧へ反映される（onClose の render） */
+  const workBox = m.el.querySelector('#zwWork');
+  const saveWork = () => {
+    const z = {};
+    workBox.querySelectorAll('.zwpart').forEach(partEl => {
+      const ids = [...partEl.querySelectorAll('.zwsel')].map(s => s.value).filter(Boolean);
+      if (ids.length) z[partEl.dataset.part] = ids;
+    });
+    const zw = { ...(d.zoneWork || {}) }, zn = normZoneWork(z);
+    if (Object.keys(zn).length) zw[faceI] = zn; else delete zw[faceI];
+    d.zoneWork = zw;
+    touch(p);
+  };
+  workBox.addEventListener('change', e => {
+    const sel = e.target.closest('.zwsel'); if (!sel) return;
+    /* 同じ部位で同じ工事を2つ選んだら2つ目を戻す（数量が二重に数えられるため） */
+    if (sel.value) {
+      const dup = [...sel.closest('.zwpart').querySelectorAll('.zwsel')].some(s => s !== sel && s.value === sel.value);
+      if (dup) { sel.value = ''; toast('その工事は、もう選んであります'); }
+    }
+    saveWork();
+  });
+  workBox.addEventListener('click', e => {
+    const add = e.target.closest('.zwadd');
+    if (add) {
+      const rows = add.closest('.zwpart').querySelector('.zwrows');
+      rows.insertAdjacentHTML('beforeend', rowHtml(add.dataset.part, ''));
+      const sel = rows.lastElementChild.querySelector('.zwsel'); if (sel) sel.focus();
+      return;
+    }
+    const del = e.target.closest('.zwdel');
+    if (del) {
+      const partEl = del.closest('.zwpart');
+      del.closest('.zwrow').remove();
+      /* 行が全部無くなったら、空の選択欄を1つ戻す */
+      if (!partEl.querySelector('.zwrow')) partEl.querySelector('.zwrows').insertAdjacentHTML('beforeend', rowHtml(partEl.dataset.part, ''));
+      saveWork();
+    }
   });
 }
 
@@ -198,9 +240,14 @@ registerView('zones', async (el, route) => {
   const tot = okRows.reduce((s, r) => ({ floor: s.floor + r.floor, wall: s.wall + r.wall, ceil: s.ceil + r.ceil }), { floor: 0, wall: 0, ceil: 0 });
   const r2 = v => Math.round(v * 100) / 100;
   const workLine = f => {
-    const z = d.zoneWork && d.zoneWork[f.i]; if (!z) return '';
-    const names = WORK_PARTS.map(([k, l]) => { const it = z[k] && M.find(i => i.id === z[k]); return it ? `${l}：${it.name}` : ''; }).filter(Boolean);
-    return names.length ? `<small class="zwork">${esc(names.join('／'))}</small>` : '';
+    /* 保存形は部位ごとの配列（sw.78/79 の文字列も normZoneWork でそろえる）。一覧では名前を
+     * 3つまで出し、残りは「他N件」とする（全部は工事パネルでたどれる） */
+    const z = normZoneWork(d.zoneWork && d.zoneWork[f.i]);
+    const flat = [];
+    WORK_PARTS.forEach(([k, l]) => (z[k] || []).forEach(id => { const it = M.find(i => i.id === id); if (it) flat.push(`${l}：${it.name}`); }));
+    if (!flat.length) return '';
+    const shown = flat.slice(0, 3), rest = flat.length - shown.length;
+    return `<small class="zwork">${esc(shown.join('／'))}${rest > 0 ? `／他${rest}件` : ''}</small>`;
   };
   const rowHtml = (r, muted) => { const rc = [muted ? 'zmuted' : '', zsel.i === r.f.i ? 'zselrow' : ''].filter(Boolean).join(' '); return `<tr data-zrow="${r.f.i}"${rc ? ` class="${rc}"` : ''}>
         <td class="pname zopen" data-zopen="${r.f.i}" title="工事を選ぶ"><b>${esc(r.f.name || `区画 ${r.f.no || ''}`)}</b>${r.f.name ? `<small>区画 ${r.f.no || ''}</small>` : ''}${workLine(r.f)}${r.c ? `<small class="zwhy">${esc(r.c.why)}</small>` : ''}</td>
@@ -241,7 +288,7 @@ registerView('zones', async (el, route) => {
       ${thead}
       <tbody>${chkRows.map(r => rowHtml(r, true)).join('')}</tbody>
     </table></div>` : ''}
-    <p class="small muted" style="margin-top:10px">天井高は区画ごとに直せます（直した値はこの案件に覚えます）。天井の面積は床と同じです。区画をタップすると、その区画の工事内容を選べます。</p>`;
+    <p class="small muted" style="margin-top:10px">天井高は区画ごとに直せます（直した値はこの案件に覚えます）。天井の面積は床と同じです。区画をタップすると、その区画の工事内容を選べます（1つの部位に複数も選べます）。</p>`;
   el.querySelectorAll('.zhin').forEach(inp => {
     inp.onchange = () => {
       const v = parseFloat(inp.value);
