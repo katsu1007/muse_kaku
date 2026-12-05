@@ -3,6 +3,7 @@ import * as store from './store.js';
 import * as sync from './sync.js';
 import * as undoer from './undo.js';
 import { DEFAULTS } from './calc.js';
+import { normCodes } from './hinban.js';
 import { BUILTIN_ITEMS, CATEGORIES } from './master-data.js';
 import { icon, esc, toast, showError, $ } from './ui.js';
 
@@ -31,8 +32,9 @@ export function masterItems() {
     ...BUILTIN_ITEMS.map(i => {
       const o = {};
       if (state.priceOverrides[i.id] != null) { o.price = Number(state.priceOverrides[i.id]); o.changed = true; }
-      const c = String(state.codeOverrides[i.id] || '').trim();
-      if (c) o.code = c;
+      /* 品番は複数持てる（保存は文字列＝昔の形でも配列でもよい。読む時にそろえる） */
+      const cl = normCodes(state.codeOverrides[i.id]);
+      if (cl.length) { o.codes = cl; o.code = cl[0]; }
       return Object.keys(o).length ? { ...i, ...o } : i;
     }),
     ...state.customItems.map(i => ({ ...i, custom: true }))

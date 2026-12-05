@@ -6,13 +6,14 @@ import * as sync from './sync.js';
 import { BUILTIN_ITEMS } from './master-data.js';
 import { loadPreset, clearPreset, describePreset } from './finpreset.js';
 import { icon, esc, yen, toast, modal, ask, share, matchItem, $ } from './ui.js';
+import { codesOfItem, normCodes } from './hinban.js';
 
 /* ---------- 単価マスター ---------- */
 registerView('master', async el => {
   setTop('単価マスター');
   let cat = state.masterCat || 'all', q = '', onlyChanged = false;
   el.innerHTML = `
-    <div class="lead">${icon('info')}<span>見積もりで「一覧から選ぶ」に出る品目と単価です。単価を変えると、<b>これから足す行</b>に使われます（今までの案件の金額は変わりません）。材料の単価は定価で入れて、仕入れは「設定」の掛け率で合わせます。材料に<b>品番</b>を入れておくと、部屋の仕上げを選んだ時に明細の行へ写り、3Dでも品番が出ます。</span></div>
+    <div class="lead">${icon('info')}<span>見積もりで「一覧から選ぶ」に出る品目と単価です。単価を変えると、<b>これから足す行</b>に使われます（今までの案件の金額は変わりません）。材料の単価は定価で入れて、仕入れは「設定」の掛け率で合わせます。材料に<b>品番</b>を入れておくと（色・柄違いで複数入れられます）、部屋の仕上げを選んだ時に明細の行へ写り、3Dでも品番が出ます。</span></div>
     <div class="row" style="margin-bottom:12px">
       <div class="unitwrap" style="flex:1;min-width:220px"><input class="in" id="mq" type="search" placeholder="品目で探す（例：HIVP 20、エルボ 50）" enterkeyhint="search"><span>${icon('search')}</span></div>
       <label class="row small muted" style="gap:6px"><input type="checkbox" id="mc" style="width:20px;height:20px">変えた単価だけ</label>
@@ -22,12 +23,26 @@ registerView('master', async el => {
     </div>
     <div class="catchips" id="mcat"></div>
     <div class="card" style="padding:6px 8px"><div class="tablewrap"><table class="list"><thead><tr><th>品目・規格</th><th class="hide-m">区分・数え方</th><th>単位</th><th class="r">単価（円）</th><th></th></tr></thead><tbody id="mbody"></tbody></table></div></div>`;
+  /* 品番の保存：組み込み品目は codeOverrides（配列で持つ。読む時は文字列でもよい）、自分の品目は項目の codes と code（先頭）に持つ */
+  const saveCodes = async (id, raw) => {
+    const list = normCodes(raw);
+    const cu = state.customItems.find(x => x.id === id);
+    if (cu) { if (list.length) { cu.codes = list; cu.code = list[0]; } else { delete cu.codes; delete cu.code; } await saveKV('customItems', state.customItems); }
+    else { if (list.length) state.codeOverrides[id] = list; else delete state.codeOverrides[id]; await saveKV('codeOverrides', state.codeOverrides); }
+    toast(list.length ? '品番を覚えました' : '品番を消しました');
+  };
+  const gatherCodes = tr => [...tr.querySelectorAll('[data-code-at]')].map(x => x.value);
+  const codeCell = i => {
+    const cs = codesOfItem(i);
+    const row = (c, ix) => `<span style="display:flex;gap:4px;align-items:center"><input class="in" data-code-at="${ix}" value="${esc(c)}" placeholder="品番・色" aria-label="品番・色" autocapitalize="characters" autocomplete="off" style="flex:1;min-width:0;min-height:36px;font-size:13px;border-color:var(--accent)"><button class="btn sm ghost" data-code-del="${ix}" title="この品番を消す" style="min-height:36px;padding:0 10px">×</button></span>`;
+    return `<div data-codes style="margin-top:4px;display:grid;gap:4px;max-width:280px">${cs.map(row).join('')}<button class="btn sm ghost" data-code-add style="justify-self:start">＋ 品番を足す</button></div>`;
+  };
   const draw = () => {
     $('#mcat').innerHTML = [['all', 'すべて'], ...categories()].map(([k, n]) => `<button data-c="${k}" class="${cat === k ? 'on' : ''}">${esc(n)}</button>`).join('');
     const qq = q.trim().toLowerCase();
     const list = masterItems().filter(i => (cat === 'all' || (i.custom ? 'custom' : i.cat) === cat) && (!onlyChanged || i.changed || i.custom) && matchItem(i, qq));
     $('#mbody').innerHTML = list.slice(0, 400).map(i => `<tr data-id="${esc(i.id)}">
-      <td><b>${esc(i.name)}</b><div class="small muted">${esc(i.spec || '')}</div><input class="in" data-code value="${esc(i.code || '')}" placeholder="品番・色" aria-label="品番・色" autocapitalize="characters" autocomplete="off" style="width:100%;max-width:230px;min-height:36px;margin-top:4px;font-size:13px;${i.code ? 'border-color:var(--accent)' : ''}"></td>
+      <td><b>${esc(i.name)}</b><div class="small muted">${esc(i.spec || '')}</div>${codeCell(i)}</td>
       <td class="hide-m small muted">${KINDS[i.kind] || ''}・${MEASURES[i.measure] ? MEASURES[i.measure].label : ''}</td>
       <td>${esc(i.unit)}</td>
       <td class="r"><input class="in num" style="width:120px;min-height:40px;${i.changed ? 'border-color:var(--accent)' : ''}" type="number" inputmode="numeric" data-price value="${esc(i.price)}"></td>
@@ -39,6 +54,18 @@ registerView('master', async el => {
     const c = e.target.closest('[data-c]'); if (c) { cat = state.masterCat = c.dataset.c; draw(); return; }
     const tr = e.target.closest('tr[data-id]'); if (!tr) return;
     const id = tr.dataset.id;
+    if (e.target.closest('[data-code-add]')) {
+      /* 空の品番欄を1つ足すだけ（保存は入力が変わった時にまとめて行う） */
+      const box = tr.querySelector('[data-codes]'), n = box.querySelectorAll('[data-code-at]').length;
+      const span = document.createElement('span');
+      span.style.cssText = 'display:flex;gap:4px;align-items:center';
+      span.innerHTML = `<input class="in" data-code-at="${n}" placeholder="品番・色" aria-label="品番・色" autocapitalize="characters" autocomplete="off" style="flex:1;min-width:0;min-height:36px;font-size:13px"><button class="btn sm ghost" data-code-del="${n}" title="この品番を消す" style="min-height:36px;padding:0 10px">×</button>`;
+      box.insertBefore(span, box.querySelector('[data-code-add]'));
+      span.querySelector('input').focus();
+      return;
+    }
+    const cdel = e.target.closest('[data-code-del]');
+    if (cdel) { cdel.closest('span').remove(); await saveCodes(id, gatherCodes(tr)); draw(); return; }
     if (e.target.closest('[data-reset]')) { delete state.priceOverrides[id]; await saveKV('priceOverrides', state.priceOverrides); draw(); toast('最初の単価に戻しました'); }
     if (e.target.closest('[data-delc]')) {
       if (!(await ask('品目を消しますか？', '自分で足した品目を消します。今までの案件の行は消えません。', { ok: '消す', danger: true }))) return;
@@ -46,15 +73,10 @@ registerView('master', async el => {
     }
   });
   el.addEventListener('change', async e => {
-    if (e.target.matches('[data-code]')) {
-      const id = e.target.closest('tr').dataset.id, v = e.target.value.trim();
-      const cu = state.customItems.find(x => x.id === id);
-      if (cu) { if (v) cu.code = v; else delete cu.code; await saveKV('customItems', state.customItems); }
-      else {
-        if (v) state.codeOverrides[id] = v; else delete state.codeOverrides[id];
-        await saveKV('codeOverrides', state.codeOverrides);
-      }
-      toast(v ? '品番を覚えました' : '品番を消しました'); draw();
+    if (e.target.matches('[data-code-at]')) {
+      const tr = e.target.closest('tr'); if (!tr) return;
+      await saveCodes(tr.dataset.id, gatherCodes(tr));
+      draw();
       return;
     }
     if (!e.target.matches('[data-price]')) return;
@@ -73,7 +95,7 @@ registerView('master', async el => {
   $('#madd').onclick = () => addItemDialog(draw);
   $('#mexp').onclick = async () => {
     const qv = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const rows = [['id', '品目', '規格', '品番', '単位', '単価', '区分', '数え方'], ...masterItems().map(i => [i.id, i.name, i.spec, i.code || '', i.unit, i.price, KINDS[i.kind] || '', MEASURES[i.measure] ? MEASURES[i.measure].label : ''])];
+    const rows = [['id', '品目', '規格', '品番', '単位', '単価', '区分', '数え方'], ...masterItems().map(i => [i.id, i.name, i.spec, codesOfItem(i).join(' / '), i.unit, i.price, KINDS[i.kind] || '', MEASURES[i.measure] ? MEASURES[i.measure].label : ''])];
     await share(new Blob(['﻿' + rows.map(r => r.map(qv).join(',')).join('\r\n')], { type: 'text/csv' }), 'KAKU_単価マスター.csv');
   };
   $('#mimp').onchange = async e => {
@@ -109,11 +131,12 @@ async function importMasterCsv(text) {
     const price = Number(String(r[ix('単価')] || '').replace(/[,¥円\s]/g, ''));
     if (!Number.isFinite(price)) continue;
     const id = ix('id') >= 0 ? (r[ix('id')] || '').trim() : '';
-    const code = ix('品番') >= 0 ? (r[ix('品番')] || '').trim() : '';
+    /* 品番は複数あれば「 / 」区切りで入っている（書き出しの形）。空白つきの区切りでだけ分けるので、品番の中の「/」は壊さない */
+    const codes = ix('品番') >= 0 ? normCodes(String(r[ix('品番')] || '').split(' / ')) : [];
     const b = id && BUILTIN_ITEMS.find(x => x.id === id);
-    if (b) { if (b.price !== price) state.priceOverrides[id] = price; else delete state.priceOverrides[id]; if (code) { state.codeOverrides[id] = code; codeTouched = true; } n++; continue; }
+    if (b) { if (b.price !== price) state.priceOverrides[id] = price; else delete state.priceOverrides[id]; if (codes.length) { state.codeOverrides[id] = codes.length === 1 ? codes[0] : codes; codeTouched = true; } n++; continue; }
     const cu = id && state.customItems.find(x => x.id === id);
-    const item = { id: cu ? cu.id : store.uid('c'), cat: 'custom', name: (r[ix('品目')] || '').trim(), spec: ix('規格') >= 0 ? r[ix('規格')] || '' : '', unit: ix('単位') >= 0 ? r[ix('単位')] || '式' : '式', price, kind: ix('区分') >= 0 ? kindOf(r[ix('区分')]) : 'mat', measure: ix('数え方') >= 0 ? measOf(r[ix('数え方')]) : 'manual', sheet: 0, ...(code ? { code } : {}) };
+    const item = { id: cu ? cu.id : store.uid('c'), cat: 'custom', name: (r[ix('品目')] || '').trim(), spec: ix('規格') >= 0 ? r[ix('規格')] || '' : '', unit: ix('単位') >= 0 ? r[ix('単位')] || '式' : '式', price, kind: ix('区分') >= 0 ? kindOf(r[ix('区分')]) : 'mat', measure: ix('数え方') >= 0 ? measOf(r[ix('数え方')]) : 'manual', sheet: 0, ...(codes.length ? { code: codes[0], codes } : {}) };
     if (!item.name) continue;
     if (cu) Object.assign(cu, item); else state.customItems.push(item);
     n++;
@@ -141,7 +164,7 @@ function addItemDialog(after) {
     const name = $('#n_name', m.el).value.trim();
     if (!name) { toast('品目の名前を入れてください', { bad: true }); return; }
     const code = $('#n_code', m.el).value.trim();
-    state.customItems.push({ id: store.uid('c'), cat: 'custom', name, spec: $('#n_spec', m.el).value.trim(), ...(code ? { code } : {}), unit: $('#n_unit', m.el).value.trim() || '式', price: Number($('#n_price', m.el).value) || 0, kind: $('#n_kind', m.el).value, measure: $('#n_meas', m.el).value, sheet: 0 });
+    state.customItems.push({ id: store.uid('c'), cat: 'custom', name, spec: $('#n_spec', m.el).value.trim(), ...(code ? { code, codes: [code] } : {}), unit: $('#n_unit', m.el).value.trim() || '式', price: Number($('#n_price', m.el).value) || 0, kind: $('#n_kind', m.el).value, measure: $('#n_meas', m.el).value, sheet: 0 });
     await saveKV('customItems', state.customItems);
     m.close(); after(); toast('品目を足しました');
   };
