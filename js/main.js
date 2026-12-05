@@ -1,5 +1,6 @@
 /* 入口：画面を登録して起動する */
 import { boot } from './app.js';
+import './simple.js';
 import './home.js';
 import './project.js';
 import './pages.js';

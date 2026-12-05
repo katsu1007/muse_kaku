@@ -61,6 +61,24 @@ export function orderFaces(P) {
   P.faces = order;
 }
 
+/* 区画1つの天井高（簡易の一覧用）：手入力（zoneH）→ その区画の注記 → 図面の代表値 → 標準。
+ * src は画面で出どころを示すための印（'user' | 'face' | 'plan' | 'def'） */
+export function faceHeight(plan, face, zoneH, defH) {
+  const u = zoneH && Number(zoneH[face.i]);
+  if (u > 0) return { h: u, src: 'user' };
+  if (Number(face.ch) > 0) return { h: Number(face.ch), src: 'face' };
+  const pc = planCH(plan);
+  if (pc > 0) return { h: pc, src: 'plan' };
+  return { h: Number(defH) > 0 ? Number(defH) : 2.4, src: 'def' };
+}
+
+/* 区画1つの床・壁・天井の面積（簡易の一覧用）：床＝区画の面積、天井＝床と同じ（水平投影）、
+ * 壁＝周長×天井高。開口（ドア・窓）は引かない（引くのは詳細の部屋計算の役目） */
+export function faceAreas(face, h) {
+  const area = Math.max(0, Number(face.area) || 0), peri = Math.max(0, Number(face.peri) || 0), hh = Math.max(0, Number(h) || 0);
+  return { floor: q3(area), ceil: q3(area), wall: q3(peri * hh), perim: q3(peri), h: hh };
+}
+
 /* 図面に書いてある天井高（面積の一番広い天井高） */
 export function planCH(plan) {
   if (!plan || !plan.faces) return 0;

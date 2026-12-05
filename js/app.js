@@ -139,18 +139,20 @@ export function go(hash) { if (location.hash === hash) render(); else location.h
 function parse() {
   const h = location.hash.replace(/^#\/?/, '').split('/');
   if (h[0] === 'p' && h[1]) return { name: 'project', id: decodeURIComponent(h[1]), step: Number(h[2]) || 1 };
+  if (h[0] === 'zones' && h[1]) return { name: 'zones', id: decodeURIComponent(h[1]) };
   if (h[0] === 'projects') return { name: 'projects' };
   if (h[0] === 'master') return { name: 'master' };
   if (h[0] === 'settings') return { name: 'settings' };
   if (h[0] === 'help') return { name: 'help' };
-  return { name: 'home' };
+  if (h[0] === 'home') return { name: 'home' };
+  return { name: 'start' };
 }
 
 const views = {};
 export function registerView(name, fn) { views[name] = fn; }
 
 const NAV = [
-  ['home', '#/', 'home', 'ホーム'],
+  ['home', '#/home', 'home', 'ホーム'],
   ['projects', '#/projects', 'folder', '案件'],
   ['master', '#/master', 'tag', '単価マスター'],
   ['settings', '#/settings', 'gear', '設定']
@@ -181,6 +183,8 @@ export function setTop(title, right = '') {
 
 export async function render() {
   state.route = parse();
+  /* 簡易フロー（入口・区画の一覧）は、横のメニューと下のバーを出さない */
+  document.body.classList.toggle('simple', state.route.name === 'start' || state.route.name === 'zones');
   shell();
   const v = views[state.route.name] || views.home;
   const el = $('#view');
@@ -188,7 +192,7 @@ export async function render() {
     await v(el, state.route);
   } catch (e) {
     console.error(e);
-    el.innerHTML = `<div class="card"><h2>画面を表示できませんでした</h2><p class="muted">${esc(e.message)}</p><a class="btn" href="#/">ホームに戻る</a></div>`;
+    el.innerHTML = `<div class="card"><h2>画面を表示できませんでした</h2><p class="muted">${esc(e.message)}</p><a class="btn" href="#/home">ホームに戻る</a></div>`;
     showError('画面の表示でエラーが起きました：' + e.message);
   }
   if (!state.route.keepScroll && !state.keepScroll) window.scrollTo(0, 0);

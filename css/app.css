@@ -486,3 +486,19 @@ body.dwg-fs-on { overflow: hidden; }
 .dwg-fs .dwg-sheets > * { flex: none; }
 .dwg-fs > div:not(#dwgView):not(.dwg-fs-head):not(#dwgMode):not(#dwgBar) { margin-top: 0 !important; }
 /* 全画面の下のボタンの欄は高さを決めておく（区画を選ぶたびに図面の大きさが変わって、次のタップがずれないように） */
+
+/* 簡易フロー（sw.77）：入口と区画の一覧では、横のメニューと下のバーを出さない */
+body.simple .shell { grid-template-columns: 1fr; }
+body.simple .side, body.simple .bottom { display: none !important; }
+body.simple .content { max-width: 900px; }
+.startwrap { text-align: center; padding: 9vh 16px 40px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.startlogo { width: 64px; height: 64px; border-radius: 16px; background: var(--accent); color: #fff; font-size: 34px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.starttitle { font-size: 24px; margin: 4px 0 0; }
+.startlead { margin: 0; line-height: 1.7; }
+.startbtn { font-size: 17px; padding: 16px 28px; min-height: 58px; cursor: pointer; }
+.startbtn svg { width: 22px; height: 22px; }
+.startlinks { display: flex; gap: 8px; align-items: center; font-size: 13.5px; color: var(--faint); margin-top: 10px; }
+.startlinks a { color: var(--muted); }
+.ztot { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.zlist .unitwrap { display: inline-block; }
+.zlist .zhin { width: 108px; text-align: right; padding-right: 32px; }
