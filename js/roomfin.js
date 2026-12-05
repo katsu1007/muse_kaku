@@ -3,6 +3,7 @@
  * 同じ品目の行が既にあればその行の部屋にこの部屋を足す（行を増やさない）。違う品目に変えた時は、前の行からこの部屋を外す。 */
 import { masterItems } from './app.js';
 import { uid } from './store.js';
+import { lineCodeFor } from './hinban.js';
 import { modal, esc, yen, toast } from './ui.js';
 import { loadPreset, savePreset, clearPreset, presetFinFor, mergeInitial, isEmptyFin } from './finpreset.js';
 
@@ -43,7 +44,9 @@ export function applyFin(p, rooms, fin) {
       if (l) { if (l.basis.rooms !== 'all') l.basis.rooms = [...new Set([...l.basis.rooms, ...rooms])]; }
       else {
         const it = M.find(i => i.id === want); if (!it) return;
-        p.lines.push({ id: uid('l'), itemId: it.id, name: it.name, spec: [it.spec, s.layer > 1 ? '（下の層）' : ''].filter(Boolean).join(' '), unit: it.unit, kind: it.kind || 'mat', price: it.price || '', cost: '', loss: '', sheet: it.sheet || 0, cat: it.cat, qty: '', basis: { measure: s.measure, rooms: [...rooms] }, ...(s.layer > 1 ? { layer: s.layer } : {}) });
+        /* マスターに品番が入っていれば、新しく作る行に写す（今ある行の品番は触らない） */
+        const code = lineCodeFor(it);
+        p.lines.push({ id: uid('l'), itemId: it.id, name: it.name, spec: [it.spec, s.layer > 1 ? '（下の層）' : ''].filter(Boolean).join(' '), unit: it.unit, kind: it.kind || 'mat', price: it.price || '', cost: '', loss: '', sheet: it.sheet || 0, cat: it.cat, qty: '', basis: { measure: s.measure, rooms: [...rooms] }, ...(code ? { code } : {}), ...(s.layer > 1 ? { layer: s.layer } : {}) });
       }
     }
   });

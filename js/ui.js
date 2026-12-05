@@ -139,7 +139,7 @@ const norm = t => String(t || '').normalize('NFKC').toLowerCase();
 export function matchItem(it, q) {
   const words = norm(q).split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const hay = norm(it.name + ' ' + (it.spec || ''));
+  const hay = norm(it.name + ' ' + (it.spec || '') + ' ' + (it.code || ''));
   /* 数字は数字として一致（「50」で「150」や「50.5」を出さない） */
   return words.every(w => /^\d+(\.\d+)?$/.test(w)
     ? new RegExp('(^|[^\\d.])' + w.replace('.', '\\.') + '(?![\\d.])').test(hay)

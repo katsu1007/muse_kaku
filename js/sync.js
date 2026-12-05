@@ -50,7 +50,7 @@ const empty = p => !p.name && !p.customer && !(p.rooms || []).length && !(p.line
 /* ---------- 前に揃えた時の記録 ---------- */
 const getState = async () => ({ projects: {}, company: null, ...(await store.getKV('syncState', {})) });
 const setState = s => store.setKV('syncState', s);
-const kvAll = async () => ({ company: await store.getKV('company', {}), priceOverrides: await store.getKV('priceOverrides', {}), customItems: await store.getKV('customItems', []), settings: await store.getKV('settings', {}) });
+const kvAll = async () => ({ company: await store.getKV('company', {}), priceOverrides: await store.getKV('priceOverrides', {}), codeOverrides: await store.getKV('codeOverrides', {}), customItems: await store.getKV('customItems', []), settings: await store.getKV('settings', {}) });
 
 const projectJson = p => JSON.stringify({ app: 'KAKU', kind: 'project', dataVersion: store.DATA_VERSION, savedAt: new Date().toISOString(), project: p });
 const companyJson = pack => JSON.stringify({ app: 'KAKU', kind: 'company', dataVersion: store.DATA_VERSION, savedAt: new Date().toISOString(), ...pack });
@@ -116,13 +116,13 @@ export async function syncNow(local, opt, files = null) {
   /* 会社の設定（単価・会社情報・計算の決まり） */
   const lp = companyPack(await kvAll()), ls = sig(lp);
   if (R.company) {
-    const rp = { company: R.company.company, priceOverrides: R.company.priceOverrides, customItems: R.company.customItems, settings: R.company.settings };
+    const rp = { company: R.company.company, priceOverrides: R.company.priceOverrides, codeOverrides: R.company.codeOverrides || {}, customItems: R.company.customItems, settings: R.company.settings };
     const rs = sig(rp);
-    const blank = !st.company && !(lp.company && lp.company.name) && !Object.keys(lp.priceOverrides || {}).length && !(lp.customItems || []).length;
+    const blank = !st.company && !(lp.company && lp.company.name) && !Object.keys(lp.priceOverrides || {}).length && !Object.keys(lp.codeOverrides || {}).length && !(lp.customItems || []).length;
     let take = rs !== ls && (blank || st.company === ls || (st.company !== rs && await ask('会社の設定（単価・会社情報）をどちらにしますか？', 'この端末とフォルダで違っています。', { ok: 'フォルダの方にする', cancel: 'この端末の方にする' })));
     if (take) {
       const cur = await store.getKV('settings', {});
-      await store.setKV('company', rp.company || {}); await store.setKV('priceOverrides', rp.priceOverrides || {}); await store.setKV('customItems', rp.customItems || []);
+      await store.setKV('company', rp.company || {}); await store.setKV('priceOverrides', rp.priceOverrides || {}); await store.setKV('codeOverrides', rp.codeOverrides || {}); await store.setKV('customItems', rp.customItems || []);
       await store.setKV('settings', { ...(rp.settings || {}), theme: cur.theme, noticeSeen: cur.noticeSeen, introSeen: cur.introSeen, lastBackup: cur.lastBackup });
       st.company = rs; res.company = 'pull';
     } else if (!readOnly && rs !== ls) { await writeFile(COMPANY_FILE, companyJson(lp), true); st.company = ls; res.company = 'push'; }

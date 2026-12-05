@@ -12,7 +12,7 @@ registerView('master', async el => {
   setTop('単価マスター');
   let cat = state.masterCat || 'all', q = '', onlyChanged = false;
   el.innerHTML = `
-    <div class="lead">${icon('info')}<span>見積もりで「一覧から選ぶ」に出る品目と単価です。単価を変えると、<b>これから足す行</b>に使われます（今までの案件の金額は変わりません）。材料の単価は定価で入れて、仕入れは「設定」の掛け率で合わせます。</span></div>
+    <div class="lead">${icon('info')}<span>見積もりで「一覧から選ぶ」に出る品目と単価です。単価を変えると、<b>これから足す行</b>に使われます（今までの案件の金額は変わりません）。材料の単価は定価で入れて、仕入れは「設定」の掛け率で合わせます。材料に<b>品番</b>を入れておくと、部屋の仕上げを選んだ時に明細の行へ写り、3Dでも品番が出ます。</span></div>
     <div class="row" style="margin-bottom:12px">
       <div class="unitwrap" style="flex:1;min-width:220px"><input class="in" id="mq" type="search" placeholder="品目で探す（例：HIVP 20、エルボ 50）" enterkeyhint="search"><span>${icon('search')}</span></div>
       <label class="row small muted" style="gap:6px"><input type="checkbox" id="mc" style="width:20px;height:20px">変えた単価だけ</label>
@@ -27,7 +27,7 @@ registerView('master', async el => {
     const qq = q.trim().toLowerCase();
     const list = masterItems().filter(i => (cat === 'all' || (i.custom ? 'custom' : i.cat) === cat) && (!onlyChanged || i.changed || i.custom) && matchItem(i, qq));
     $('#mbody').innerHTML = list.slice(0, 400).map(i => `<tr data-id="${esc(i.id)}">
-      <td><b>${esc(i.name)}</b><div class="small muted">${esc(i.spec || '')}</div></td>
+      <td><b>${esc(i.name)}</b><div class="small muted">${esc(i.spec || '')}</div><input class="in" data-code value="${esc(i.code || '')}" placeholder="品番・色" aria-label="品番・色" autocapitalize="characters" autocomplete="off" style="width:100%;max-width:230px;min-height:36px;margin-top:4px;font-size:13px;${i.code ? 'border-color:var(--accent)' : ''}"></td>
       <td class="hide-m small muted">${KINDS[i.kind] || ''}・${MEASURES[i.measure] ? MEASURES[i.measure].label : ''}</td>
       <td>${esc(i.unit)}</td>
       <td class="r"><input class="in num" style="width:120px;min-height:40px;${i.changed ? 'border-color:var(--accent)' : ''}" type="number" inputmode="numeric" data-price value="${esc(i.price)}"></td>
@@ -46,6 +46,17 @@ registerView('master', async el => {
     }
   });
   el.addEventListener('change', async e => {
+    if (e.target.matches('[data-code]')) {
+      const id = e.target.closest('tr').dataset.id, v = e.target.value.trim();
+      const cu = state.customItems.find(x => x.id === id);
+      if (cu) { if (v) cu.code = v; else delete cu.code; await saveKV('customItems', state.customItems); }
+      else {
+        if (v) state.codeOverrides[id] = v; else delete state.codeOverrides[id];
+        await saveKV('codeOverrides', state.codeOverrides);
+      }
+      toast(v ? '品番を覚えました' : '品番を消しました'); draw();
+      return;
+    }
     if (!e.target.matches('[data-price]')) return;
     const id = e.target.closest('tr').dataset.id, v = e.target.value === '' ? 0 : Number(e.target.value);
     const cu = state.customItems.find(x => x.id === id);
@@ -62,7 +73,7 @@ registerView('master', async el => {
   $('#madd').onclick = () => addItemDialog(draw);
   $('#mexp').onclick = async () => {
     const qv = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const rows = [['id', '品目', '規格', '単位', '単価', '区分', '数え方'], ...masterItems().map(i => [i.id, i.name, i.spec, i.unit, i.price, KINDS[i.kind] || '', MEASURES[i.measure] ? MEASURES[i.measure].label : ''])];
+    const rows = [['id', '品目', '規格', '品番', '単位', '単価', '区分', '数え方'], ...masterItems().map(i => [i.id, i.name, i.spec, i.code || '', i.unit, i.price, KINDS[i.kind] || '', MEASURES[i.measure] ? MEASURES[i.measure].label : ''])];
     await share(new Blob(['﻿' + rows.map(r => r.map(qv).join(',')).join('\r\n')], { type: 'text/csv' }), 'KAKU_単価マスター.csv');
   };
   $('#mimp').onchange = async e => {
@@ -93,20 +104,22 @@ async function importMasterCsv(text) {
   if (ix('品目') < 0 || ix('単価') < 0) throw new Error('1行目に「品目」「単価」の見出しが必要です（書き出したCSVの形で）。');
   const kindOf = s => Object.keys(KINDS).find(k => KINDS[k] === s) || 'mat';
   const measOf = s => Object.keys(MEASURES).find(k => MEASURES[k].label === s) || 'manual';
-  let n = 0;
+  let n = 0, codeTouched = false;
   for (const r of rows.slice(1)) {
     const price = Number(String(r[ix('単価')] || '').replace(/[,¥円\s]/g, ''));
     if (!Number.isFinite(price)) continue;
     const id = ix('id') >= 0 ? (r[ix('id')] || '').trim() : '';
+    const code = ix('品番') >= 0 ? (r[ix('品番')] || '').trim() : '';
     const b = id && BUILTIN_ITEMS.find(x => x.id === id);
-    if (b) { if (b.price !== price) state.priceOverrides[id] = price; else delete state.priceOverrides[id]; n++; continue; }
+    if (b) { if (b.price !== price) state.priceOverrides[id] = price; else delete state.priceOverrides[id]; if (code) { state.codeOverrides[id] = code; codeTouched = true; } n++; continue; }
     const cu = id && state.customItems.find(x => x.id === id);
-    const item = { id: cu ? cu.id : store.uid('c'), cat: 'custom', name: (r[ix('品目')] || '').trim(), spec: ix('規格') >= 0 ? r[ix('規格')] || '' : '', unit: ix('単位') >= 0 ? r[ix('単位')] || '式' : '式', price, kind: ix('区分') >= 0 ? kindOf(r[ix('区分')]) : 'mat', measure: ix('数え方') >= 0 ? measOf(r[ix('数え方')]) : 'manual', sheet: 0 };
+    const item = { id: cu ? cu.id : store.uid('c'), cat: 'custom', name: (r[ix('品目')] || '').trim(), spec: ix('規格') >= 0 ? r[ix('規格')] || '' : '', unit: ix('単位') >= 0 ? r[ix('単位')] || '式' : '式', price, kind: ix('区分') >= 0 ? kindOf(r[ix('区分')]) : 'mat', measure: ix('数え方') >= 0 ? measOf(r[ix('数え方')]) : 'manual', sheet: 0, ...(code ? { code } : {}) };
     if (!item.name) continue;
     if (cu) Object.assign(cu, item); else state.customItems.push(item);
     n++;
   }
   await saveKV('priceOverrides', state.priceOverrides);
+  if (codeTouched) await saveKV('codeOverrides', state.codeOverrides);
   await saveKV('customItems', state.customItems);
   return n;
 }
@@ -116,7 +129,8 @@ function addItemDialog(after) {
     title: '品目を足す',
     body: `<div class="grid g2">
       <label class="f">品目の名前<input class="in" id="n_name" placeholder="例：ダウンライト φ100"></label>
-      <label class="f">規格・品番<input class="in" id="n_spec" placeholder="例：パナソニック XND1010"></label>
+      <label class="f">規格<input class="in" id="n_spec" placeholder="例：厚み・サイズなど"></label>
+      <label class="f">品番・色<input class="in" id="n_code" placeholder="例：SP-2801" autocapitalize="characters"></label>
       <label class="f">単位<input class="in" id="n_unit" value="個"></label>
       <label class="f">単価（円）<span class="hint">材料は定価（税抜）</span><input class="in num" id="n_price" type="number" inputmode="numeric"></label>
       <label class="f">区分<select class="in" id="n_kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
@@ -126,7 +140,8 @@ function addItemDialog(after) {
   $('#n_ok', m.el).onclick = async () => {
     const name = $('#n_name', m.el).value.trim();
     if (!name) { toast('品目の名前を入れてください', { bad: true }); return; }
-    state.customItems.push({ id: store.uid('c'), cat: 'custom', name, spec: $('#n_spec', m.el).value.trim(), unit: $('#n_unit', m.el).value.trim() || '式', price: Number($('#n_price', m.el).value) || 0, kind: $('#n_kind', m.el).value, measure: $('#n_meas', m.el).value, sheet: 0 });
+    const code = $('#n_code', m.el).value.trim();
+    state.customItems.push({ id: store.uid('c'), cat: 'custom', name, spec: $('#n_spec', m.el).value.trim(), ...(code ? { code } : {}), unit: $('#n_unit', m.el).value.trim() || '式', price: Number($('#n_price', m.el).value) || 0, kind: $('#n_kind', m.el).value, measure: $('#n_meas', m.el).value, sheet: 0 });
     await saveKV('customItems', state.customItems);
     m.close(); after(); toast('品目を足しました');
   };
