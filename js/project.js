@@ -12,6 +12,7 @@ import { readWithFixtures, oldFaceLights, roomOpenRuns, FIX_NAMES, FIX_ITEMS, FI
 import { planView, roomColor } from './planview.js';
 import { classifyFixtureDisplay, classifyCluster, buildChairContexts, bareClusterFlags, nonObjectFlags, titleRegionFlags, slimSymFeat, SYM_VERDICTS, SYM_DICT } from './symdict.js';
 import { detectFurniture, baseFurn } from './furndetect.js';
+import { detectSparseCandidates } from './sparsecand.js';
 import { rescueFixtures, mergeFixtures } from './fixrescue.js';
 import { promoteFixtures } from './fixpromote.js';
 import { applyEdgeFix, revertEdgeFix } from './facerepair.js';
@@ -798,7 +799,7 @@ function reviewCtx(p) {
       decision: fxDecision(R, k) });
   });
   const furn = S.filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category))
-    .map(s => ({ j: s.k - 10000, b: s.b, category: s.category, score: s.score, second: s.second, secondScore: s.secondScore, sizeVeto: s.sizeVeto || null, decision: furnDecision(R, s.k - 10000) }));
+    .map(s => ({ j: s.k - 10000, b: s.b, category: s.category, score: s.score, second: s.second, secondScore: s.secondScore, sizeVeto: s.sizeVeto || null, sparse: s.sparse || null, state: s.sparse ? 'check' : null, decision: furnDecision(R, s.k - 10000) }));
   const rj = roomJudge(d);
   const zoneNameOf = new Map();
   (d.zones || []).forEach(z => { if (z.name) (z.faces || []).forEach(i => { if (!zoneNameOf.has(i)) zoneNameOf.set(i, z.name); }); });
@@ -856,6 +857,8 @@ function applyPastVerdicts(p) {
   symList(d).filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category)).forEach(s => {
     const j = s.k - 10000;
     if (furnDecision(R, j)) return;
+    /* 疎な小記号の候補（js/sparsecand.js）は要確認止まり：自動決着の対象にしない */
+    const c = (d.furn || [])[j]; if (c && c.sparse) return;
     const key = pastFurnKey(s); if (key) furnItems.push({ j, key, b: s.b, category: s.category });
   });
   if (!fxItems.length && !furnItems.length) return 0;
@@ -932,6 +935,8 @@ function applyTemplatePropagation(p, poolSegs) {
   ctx.furn.forEach(e => {
     if (e.decision) return;
     const c = (d.furn || [])[e.j]; if (!c || !c.b) return;
+    /* 疎な小記号の候補（js/sparsecand.js）は要確認止まり：型の伝播でも自動採用しない */
+    if (c.sparse) return;
     const pts = ptsOf(c.b);
     if (pts) targets.push({ id: 'furn' + e.j, key: e.j, kind: 'furn', pts });
   });
@@ -2056,6 +2061,18 @@ function stepRooms(ctx) {
             }
           }
         } catch (e2) { console.warn('器具への昇格に失敗', e2); } }
+        /* 疎な小記号の候補化（js/sparsecand.js、Manus吸収・第1弾）：現況図のように
+         * 疎に描かれた記号は家具検出の候補形成をすり抜ける（破線で描かれた物・
+         * 長い線と輪郭を共有して巨大な成分に合体した物）。閉じた輪郭＋寸法の帯
+         * だけで拾い、家具側の候補として足す。判定は要確認止まり（辞書の形判定は
+         * せず、自動決着・型の伝播の対象にもしない）。ゾーン・補足区画・昇格が
+         * 全部済んだ後に足すので、それらの数字は従来と変わらない */
+        if (cad) { try {
+          const ssS = symScaleFor(p.drawing);
+          const scS = (ssS && ssS.factor > 0) ? ssS.factor : 1;
+          const sp = detectSparseCandidates({ segs: res.plan.segs || [], dsegs: res.plan.dsegs || [], fixtures: allFixtures, furn: p.drawing.furn || [], scale: scS });
+          if (sp.length) p.drawing.furn = [...(p.drawing.furn || []), ...sp];
+        } catch (e2) { console.warn('疎な記号の候補化に失敗', e2); } }
         /* 確認の流れの引き継ぎ（決め2=A）：器具の判断だけを、指紋（外形＋元の種類＋
          * 出どころ）の完全一致で移す。同じ指紋が複数ある物は移さない。区画の判断は
          * 移さない（リセット）。昇格済みの補足区画は、外形が一致する新しい補足を

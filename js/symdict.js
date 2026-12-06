@@ -4779,6 +4779,13 @@ export function classifyCluster(f, userDict = [], ctx = null, scale = 1, guard =
     if (matchUserSym(u, eShort, eLong, f))
       return { verdict: "hit", category: u.name, score: 1, short, long, mine: true };
   }
+  /* 疎な小記号の候補（js/sparsecand.js が閉じた輪郭＋寸法の帯だけで拾った物）：
+   * 形の辞書判定はしていないので、確定にはせず「類似」止まりでカテゴリだけ出す。
+   * 確認リストでは状態も「要確認」に落とす（js/review.js・js/project.js の配線）。
+   * 文脈（椅子への付け替え・衛生ルート）でも確定に上げない */
+  if (f.sparse === 'basin' || f.sparse === 'sink') {
+    return { verdict: "near", category: f.sparse === 'basin' ? '洗面器' : '流し台', score: 0, short, long, second: null, secondScore: 0, chairScore: 0, capped: true, sparse: f.sparse };
+  }
   const r = classifySymbol({ short, long, arcShare: f.arcShare != null ? f.arcShare : null, closed: f.closed != null ? f.closed : null, innerClosed: null, dividers: f.dividers != null ? f.dividers : null, medRel: f.medRel != null ? f.medRel : null, n: f.n != null ? f.n : null }, sc);
   /* 水栓の証拠分岐：素の1位が小便器の時だけ、水栓の形の証拠で洗面器に決着させる */
   if (r.category === '小便器' && r.result !== '不明') {

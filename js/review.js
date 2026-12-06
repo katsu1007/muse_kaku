@@ -302,13 +302,17 @@ export function buildReviewQueue(ctx) {
   }
   /* 家具側の候補（辞書が衛生器具に当たった物だけが材料として渡ってくる） */
   for (const e of (ctx && ctx.furn) || []) {
-    if (e.decision) { done.push({ kind: 'furn', key: e.j, state: 'near', decision: e.decision, title: `家具の候補 ${e.category || ''}` }); continue; }
+    /* 疎な小記号の候補（js/sparsecand.js）は「要確認」止まり：状態も要確認にし、
+     * 根拠は「閉じた輪郭と寸法だけ」と正直に書く（辞書の形判定はしていない） */
+    const st = e.state === 'check' ? 'check' : 'near';
+    if (e.decision) { done.push({ kind: 'furn', key: e.j, state: st, decision: e.decision, title: `家具の候補 ${e.category || ''}` }); continue; }
     items.push({
-      kind: 'furn', key: e.j, state: 'near', b: e.b || null, money: true,
+      kind: 'furn', key: e.j, state: st, b: e.b || null, money: true,
       title: `家具の中の候補 ${e.category || ''}`,
-      reason: fxReason({ verdict: 'near', ...e }, fixNames), counter: fxCounter(e),
+      reason: e.sparse ? '閉じた輪郭と寸法の帯だけで拾った候補です（辞書の形判定はしていません）' : fxReason({ verdict: 'near', ...e }, fixNames),
+      counter: e.sparse ? '' : fxCounter(e),
       countable: countable.has(CATEGORY_TYPE[e.category]),
-      sig: ['furn', 'near', e.category || '', r2(e.score) || '', e.second || '', r2(e.secondScore) || '', e.sizeVeto || ''].join('|'),
+      sig: ['furn', st, e.category || '', r2(e.score) || '', e.second || '', r2(e.secondScore) || '', e.sizeVeto || '', e.sparse ? 'sparse' : ''].join('|'),
     });
   }
   /* 区画 */
