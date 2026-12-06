@@ -586,3 +586,49 @@ test('小便器（内側鉢あり）の署名は innerClosed が無い・false �
   assert.equal(scorePattern(p, { short: 370, long: 503, arcShare: 0.63, closed: true, innerClosed: false, dividers: 0 }), null);
   assert.ok(scorePattern(p, { short: 370, long: 503, arcShare: 0.63, closed: true, innerClosed: true, dividers: 0 }) >= 0.9);
 });
+
+/* ===== 器具名の文字（事前証拠）と形の食い違い（2026-12-06、公開手法の取り込み第1弾） ===== */
+import { fixtureLabelCats, labelEvidenceFor } from '../js/symdict.js';
+
+test('器具名の文字→種類の対応。部屋名の形と単独 WC は器具名にしない', () => {
+  assert.deepEqual(fixtureLabelCats('小便器'), ['小便器']);
+  assert.deepEqual(fixtureLabelCats('大便器'), ['洋式大便器']);
+  assert.deepEqual(fixtureLabelCats('洗面台'), ['洗面器']);
+  assert.deepEqual(fixtureLabelCats('流し台'), ['流し・SK', '流し台']);
+  assert.deepEqual(fixtureLabelCats('SK'), ['流し・SK', '流し台']);
+  assert.equal(fixtureLabelCats('洗面所'), null);
+  assert.equal(fixtureLabelCats('WC'), null);
+  assert.equal(fixtureLabelCats('男子トイレ'), null);
+  assert.equal(fixtureLabelCats('会議室'), null);
+});
+
+test('器具名の文字は、箱の縁から0.5m以内だけを証拠にする', () => {
+  const ev = labelEvidenceFor([0, 0, 0.5, 0.7], [{ t: '小便器', x: 0.25, y: 1.0 }, { t: '洗面器', x: 0.25, y: 3 }]);
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].t, '小便器');
+  assert.ok(Math.abs(ev[0].din - 0.3) < 1e-9);
+});
+
+test('形が確定でも、近くの器具名が別の種類だけを指すなら類似に落とす', () => {
+  const desk = { b: [0, 0, 1.2, 0.7], short: 700, long: 1200, arcShare: 0, closed: true, dividers: 1 };
+  assert.equal(classifyCluster(desk, []).verdict, 'hit');
+  const r = classifyCluster(desk, [], { labels: [{ t: '小便器', cats: ['小便器'], din: 0.1 }] });
+  assert.equal(r.verdict, 'near');
+  assert.equal(r.category, '机・デスク');
+  assert.equal(r.labelConflict.text, '小便器');
+});
+
+test('器具名が形の判定と合っていれば確定のまま（小便器＋「小便器」の文字）', () => {
+  const uri = { b: [0, 0, 0.37, 0.42], short: 370, long: 420, arcShare: 0.3, closed: true, dividers: 0, n: 20 };
+  const r = classifyCluster(uri, [], { labels: [{ t: '小便器', cats: ['小便器'], din: 0.05 }] });
+  assert.equal(r.verdict, 'hit');
+  assert.equal(r.labelConflict, undefined);
+});
+
+test('buildChairContexts が器具名ラベルを付け、机の確定を類似に落とす', () => {
+  const desk = { b: [0, 0, 1.2, 0.7], short: 700, long: 1200, arcShare: 0, closed: true, dividers: 1 };
+  const base = [classifyCluster(desk, [])];
+  const ctxs = buildChairContexts([desk], base, { texts: [{ t: '小便器', x: 0.6, y: 1.0 }] });
+  assert.ok(ctxs[0] && ctxs[0].labels && ctxs[0].labels.length === 1);
+  assert.equal(classifyCluster(desk, [], ctxs[0]).verdict, 'near');
+});

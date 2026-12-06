@@ -4770,7 +4770,7 @@ function faucetBasinEvidence(f, scale) {
   return null;
 }
 
-export function classifyCluster(f, userDict = [], ctx = null, scale = 1, guard = false) {
+function classifyClusterCore(f, userDict = [], ctx = null, scale = 1, guard = false) {
   const short = f && f.short, long = f && f.long;
   if (!(short > 0) || !(long > 0)) return { verdict: "unknown", category: null, score: 0, short: 0, long: 0 };
   const sc = (typeof scale === 'number' && Number.isFinite(scale) && scale > 0) ? scale : 1;
@@ -4832,6 +4832,72 @@ export function classifyCluster(f, userDict = [], ctx = null, scale = 1, guard =
   if (r.result === "不明") return { verdict: "unknown", category: null, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore };
   if (r.result === "要確認") return capBareHit(chairSwap(promoteChair({ verdict: "near", category: r.category, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore, sizeVeto: r.sizeVeto }, ctx)), guard);
   return capBareHit({ verdict: "hit", category: r.result, score: r.score, short, long, second: r.second, secondScore: r.secondScore, chairScore: r.chairScore }, guard);
+}
+
+/* ===== 器具名の文字（強い事前証拠）と形の食い違い（2026-12-06、公開手法の取り込み第1弾） =====
+ * 証拠の優先順は「名前・画層などの事前証拠 → 形の辞書」。読み取りデータには
+ * 画層名・ブロック名が含まれないため、ここで使える事前証拠は器具名の文字だけ。
+ * 形が「確定」と言っても、近く（箱の縁から 0.5m 以内）に別の種類を指す器具名の
+ * 文字があり、合う名前が1つも無い時は、確定にせず類似に落とす（labelConflict
+ * として記録が残る）。逆向き（文字を根拠に不明・類似を格上げ）はしない
+ * （状況証拠だけで確定にしない原則）。 */
+export const LABEL_MARGIN = 0.5;   /* 器具名の文字を探す余白（m、箱の縁から） */
+const LABEL_RULES = [
+  [/小便器/, ['小便器']],
+  [/大便器/, ['洋式大便器']],
+  [/和式便器/, ['和式便器']],
+  [/便器/, ['洋式大便器', '和式便器']],
+  [/洗面器|洗面台|洗面化粧台/, ['洗面器']],
+  [/手洗/, ['洗面器', '流し・SK', '流し台']],
+  [/洗面/, ['洗面器']],
+  [/流し|シンク/, ['流し・SK', '流し台']],
+  [/浴槽|ユニットバス|バス/, ['浴槽']],
+  [/シャワー/, ['シャワー']],
+  [/キッチン/, ['キッチン・洗濯設備']],
+  [/洗濯機/, ['洗濯機']],
+  [/URINAL/i, ['小便器']],
+  [/BASIN/i, ['洗面器']],
+  [/BATHTUB/i, ['浴槽']],
+  [/SINK/i, ['流し・SK', '流し台']],
+];
+/* 文字が器具名なら、その指す種類（辞書のカテゴリ）の配列を返す。部屋名の形
+ * （洗面所・バスルーム等）と、単独の WC（部屋名が優先）は器具名として扱わない */
+export function fixtureLabelCats(text) {
+  const s = String(text || '').normalize('NFKC');
+  if (!s) return null;
+  if (/洗面所|洗面室|手洗室|手洗所|バスルーム/.test(s)) return null;
+  if (/(^|[^A-Za-z])SK([^A-Za-z]|$)/.test(s)) return ['流し・SK', '流し台'];
+  for (const [re, cats] of LABEL_RULES) if (re.test(s)) return cats;
+  return null;
+}
+/* 箱の近くにある器具名の文字を近い順に返す：[{t, cats, din}]（din は箱の縁からの距離 m） */
+export function labelEvidenceFor(b, texts, margin = LABEL_MARGIN) {
+  if (!b || b.length < 4) return [];
+  const out = [];
+  for (const w of texts || []) {
+    if (!w) continue;
+    const cats = fixtureLabelCats(w.t); if (!cats) continue;
+    const dx = Math.max(b[0] - w.x, 0, w.x - b[2]);
+    const dy = Math.max(b[1] - w.y, 0, w.y - b[3]);
+    const din = Math.hypot(dx, dy);
+    if (din <= margin) out.push({ t: w.t, cats, din: Math.round(din * 1000) / 1000 });
+  }
+  return out.sort((a, b2) => a.din - b2.din);
+}
+
+export function classifyCluster(f, userDict = [], ctx = null, scale = 1, guard = false) {
+  const r = classifyClusterCore(f, userDict, ctx, scale, guard);
+  /* 器具名の文字との食い違い：形が確定でも、近くの器具名が別の種類だけを指すなら
+   * 類似に落とす。自分の辞書（mine＝利用者が教えた物）は本人の判断が最優先なので対象外。
+   * ctx.labels は buildChairContexts が全候補について付ける（ラベルだけの ctx は
+   * 椅子・衛生の文脈判定には効かない：支持の材料が何も入っていないため） */
+  if (r.verdict === 'hit' && !r.mine && ctx && ctx.labels && ctx.labels.length) {
+    if (!ctx.labels.some(l => l.cats.includes(r.category))) {
+      const L = ctx.labels[0];
+      return { ...r, verdict: 'near', labelConflict: { text: L.t, cats: L.cats, din: L.din } };
+    }
+  }
+  return r;
 }
 
 /* ===== 文脈判定（2026-11-19、椅子→一般化） =====
@@ -4926,7 +4992,8 @@ export function buildChairContexts(clusters, base, env = {}, scale = 1) {
     if (b.category === '椅子' || chairScoreOf(b) >= CHAIR_CTX_FLOOR || (SAN_CATS.has(b.category) && b.score >= CHAIR_CTX_FLOOR)) candIdx.push(j);
     if (SAN_CATS.has(b.category) && b.score >= CHAIR_CTX_FLOOR) sanIdx.push(j);
   });
-  if (!candIdx.length) return out;
+  /* candIdx が空でも先へ進む（器具名ラベルの付与は候補の有無によらないため。
+   * 文脈の代入ループは candIdx が空なら何もしないので、従来の結果は変わらない） */
   const faceArea = faces.map(f => (f && f.poly && f.poly.length >= 3) ? polyAreaC(f.poly) : null);
   const faceZone = new Map();
   zones.forEach(z => { for (const i of (z && z.faces) || []) if (!faceZone.has(i)) faceZone.set(i, z); });
@@ -4985,6 +5052,16 @@ export function buildChairContexts(clusters, base, env = {}, scale = 1) {
     for (const j of sanIdx) if (out[j] && out[j].anchor) anchored.add(find(j));
     for (const j of sanIdx) if (out[j] && anchored.has(find(j))) out[j].anchorGroup = true;
   }
+  /* 器具名の文字（事前証拠）は全候補について付ける（文脈の代入が終わった後に
+   * 合流させる）。文脈の材料（机・列・水回り）が何も無い候補にも ctx を作るが、
+   * ラベルだけの ctx は椅子・衛生の文脈判定には効かない（支持の材料が何も
+   * 入っていないため）。classifyCluster が形の確定とラベルの食い違いを見る
+   * 時にだけ使う */
+  clusters.forEach((x, j) => {
+    if (!x || !x.b) return;
+    const labels = labelEvidenceFor(x.b, texts);
+    if (labels.length) { if (!out[j]) out[j] = {}; out[j].labels = labels; }
+  });
   return out;
 }
 

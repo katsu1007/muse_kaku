@@ -142,3 +142,41 @@ test('器具のある小部屋の並び（ブース）は表と見ない', () =>
   let booths = 0; for (let k = 10; k < i; k++) if (used.has(k)) booths++;
   assert.ok(booths >= 4, `ブースがゾーンから外れてしまった（入ったのは ${booths} 件）`);
 });
+
+/* ===== 部屋名の同点拒否（2026-12-06、公開手法の取り込み第1弾） =====
+ * 小さい囲みの中の名前を大きな床へ移す時、移し先の候補が複数あって
+ * 1位と2位の面積差が15%以内なら、どちらが名前の指す床か決められないので
+ * 移さない。名前は候補だったゾーンに amb として残る（要確認側） */
+
+test('同点拒否：同じ大きさの2部屋が候補なら名前を決めず、両方のゾーンに amb が残る', () => {
+  const a = room(0, 0, 3, 3);            /* 9㎡ */
+  const b = room(4.5, 0, 3, 3);          /* 9㎡（同点） */
+  const box = room(3.3, 1.2, 0.6, 0.6);  /* 名前を書く小さい囲み（区画なし） */
+  const diag = [];
+  const zones = computeZones({
+    segs: [...a.segs, ...b.segs, ...box.segs],
+    faces: [F(1, a.face), F(2, b.face)],
+    texts: [{ t: '男子トイレ', x: 3.6, y: 1.5 }],
+    doors: [],
+    diag
+  });
+  assert.ok(!zones.some(z => z.name === '男子トイレ'), '同点の名前をどちらかのゾーンに決めてはいけない');
+  const ambZones = zones.filter(z => (z.amb || []).some(m => m.t === '男子トイレ'));
+  assert.equal(ambZones.length, 2);
+  assert.ok(diag.some(d => d.t === '男子トイレ' && d.tie), 'diag に同点の記録が残る');
+});
+
+test('同点でない時：はっきり大きい床へは従来どおり名前を移す', () => {
+  const a = room(0, 0, 3, 3);            /* 9㎡ */
+  const b = room(4.5, 0, 5, 3);          /* 15㎡ */
+  const box = room(3.3, 1.2, 0.6, 0.6);
+  const zones = computeZones({
+    segs: [...a.segs, ...b.segs, ...box.segs],
+    faces: [F(1, a.face), F(2, b.face)],
+    texts: [{ t: '男子トイレ', x: 3.6, y: 1.5 }],
+    doors: []
+  });
+  const z = zones.find(z => z.name === '男子トイレ');
+  assert.ok(z, '大きい床のゾーンに名前が付く');
+  assert.deepEqual(z.faces, [2]);
+});

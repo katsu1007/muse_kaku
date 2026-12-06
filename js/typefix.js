@@ -41,6 +41,7 @@
  *   shown: 表示する種類（'toilet' 等）。confirm のみの時は null（種類は元のまま）
  *   confirm: true の時は「要確認」の印だけ（種類は変えていない）
  */
+import { labelEvidenceFor } from './symdict.js';
 
 /* 参照基準の寸法帯（mm、描画実測ベース。REFERENCE.md / TOILET_JWW.md） */
 const TOILET_LONG = [690, 820];   /* 洋式大便器の描画長さ（実測 690〜785、余裕込み） */
@@ -477,6 +478,20 @@ export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], 
        「洗面台／手洗器」を聞く（kaku_generation からの取り込み・2026-12-02） */
     if (!a.how && a.t === 'sink' && a.long >= BASIN_ASK_LONG) return { shown: null, rule: 'basin-kind', confirm: true,
       reason: '洗面台か手洗器か、図面の形だけでは決められません' };
+
+    /* ルール20 器具名の文字との食い違い（2026-12-06、公開手法の取り込み第1弾・証拠の順番）：
+       形の辞書が確定と言っている器具の近く（箱の縁から 0.5m 以内）に、別の種類を指す
+       器具名の文字があり、合う名前が1つも無い。強い事前証拠（名前）と形が食い違う物を
+       黙って確定にしないため、種類は変えず要確認の印だけを付ける。
+       根拠の無い物（辞書が確定でない）や、利用者が直した物には付けない */
+    if (!a.how && vHit && words && words.length) {
+      const labs = labelEvidenceFor(a.b, words);
+      if (labs.length && !labs.some(l => l.cats.includes(vCat))) {
+        const L = labs[0];
+        return { shown: null, rule: 'label-conflict', confirm: true,
+          reason: `近くの文字「${L.t}」は別の種類（${L.cats.join('・')}）を指しています。形の判定（${vCat}）と食い違うため要確認` };
+      }
+    }
 
     /* 印だけ：便器と言われたが寸法が便器の帯の外。列の条件がそろわない物は
        勝手に変えず、要確認として残す */

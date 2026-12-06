@@ -444,3 +444,23 @@ test('ルール15 机のそばの椅子：机のそばに2つ並ぶ洗面台は�
   const single = run([F[0], F[1]], [hit('机・デスク'), unk], { faces: deskFaces });
   assert.equal(single[1], null);
 });
+
+/* ===== ルール20 器具名の文字との食い違い（2026-12-06） ===== */
+
+test('ルール20：形が洗面器で確定でも、近くの文字が小便器なら種類は変えず要確認', () => {
+  const F = [fx('counter', 0.5, 0.6, 0, 0)];
+  const r = run(F, [hit('洗面器')], { words: [{ t: '小便器', x: 0.25, y: 0.9 }] });
+  assert.ok(r[0] && r[0].rule === 'label-conflict' && r[0].confirm && r[0].shown === null);
+});
+
+test('ルール20：近くの文字が形と合っていれば印は付けない', () => {
+  const F = [fx('counter', 0.5, 0.6, 0, 0)];
+  const r = run(F, [hit('洗面器')], { words: [{ t: '洗面器', x: 0.25, y: 0.9 }] });
+  assert.equal(r[0], null);
+});
+
+test('ルール20：形が確定でない物には付けない', () => {
+  const F = [fx('counter', 0.5, 0.6, 0, 0)];
+  const r = run(F, [near('洗面器')], { words: [{ t: '小便器', x: 0.25, y: 0.9 }] });
+  assert.equal(r[0], null);
+});

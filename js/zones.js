@@ -100,7 +100,7 @@ const boxes = [];
   return { excluded, boxes };
 }
 
-export function computeZones({ segs = [], faces = [], texts = [], doors = [], marks = null, fixtures = [] } = {}) {
+export function computeZones({ segs = [], faces = [], texts = [], doors = [], marks = null, fixtures = [], diag = null } = {}) {
   const F = (faces || []).filter(f => f && f.poly && f.poly.length >= 3);
   if (!F.length || !segs.length) return [];
   /* 表・表題欄・図枠と確定した区画（reader2 の印で s:'out'）は、部屋の候補に入れない。
@@ -202,8 +202,10 @@ export function computeZones({ segs = [], faces = [], texts = [], doors = [], ma
   const compFaces = new Map();
   for (const f of F) { if (excluded.has(f.i)) continue; const c = cellOf(f.cx, f.cy); if (c >= 0) compFaces.set(c, (compFaces.get(c) || 0) + 1); }
   const roomSeeds = new Map(), noteSeeds = new Map();
+  const ambByComp = new Map();   /* 同点で移せなかった名前（候補の領域の番号→[{t,x,y}]）。ゾーンに amb として残す */
   for (const t of J.texts) {
-    const c = cellOf(t.x, t.y); if (c < 0) continue;
+    const c = cellOf(t.x, t.y);
+    if (c < 0) { if (diag && classify(t.t) === 'room' && !SKIP_NAMES.has(t.t)) diag.push({ t: t.t, x: t.x, y: t.y, dropped: 'outside' }); continue; }
     if (classify(t.t) === 'room' && !SKIP_NAMES.has(t.t)) {
       let comp = c, cell = Math.floor((t.y - gy) / CS) * W + Math.floor((t.x - gx) / CS);
       /* 小さい囲みの中の名前は、その名前が指す大きな床の種にする。
@@ -211,15 +213,35 @@ export function computeZones({ segs = [], faces = [], texts = [], doors = [], ma
       if (!(areas[c] >= 3 && compFaces.get(c)) || areas[c] < 10) {
         const R = Math.ceil(1.5 / CS), ccx = Math.floor((t.x - gx) / CS), ccy = Math.floor((t.y - gy) / CS);
         let bestComp = -1, bestArea = 0, bestCell = -1, bestD = Infinity;
+        const candMap = new Map();   /* 候補の領域→{area, d（一番近いセルまでの距離）, cell}。同点の判定と diag 用 */
         for (let yy = ccy - R; yy <= ccy + R; yy++) for (let xx = ccx - R; xx <= ccx + R; xx++) {
           if (xx < 0 || xx >= W || yy < 0 || yy >= H) continue;
           const dd = Math.hypot(xx - ccx, yy - ccy); if (dd > R) continue;
           const c2 = label[yy * W + xx];
           if (c2 < 0 || !compFaces.get(c2)) continue;
+          const prev = candMap.get(c2);
+          if (!prev || dd < prev.d) candMap.set(c2, { area: areas[c2], d: dd, cell: yy * W + xx });
           if (areas[c2] > bestArea || (areas[c2] === bestArea && dd < bestD)) { bestArea = areas[c2]; bestComp = c2; bestCell = yy * W + xx; bestD = dd; }
         }
         const ownOk = areas[c] >= 3 && compFaces.get(c);
-        if (bestComp >= 0 && bestComp !== c && (!ownOk || (bestArea >= areas[c] * 3 && bestD * CS <= 0.8))) { comp = bestComp; cell = bestCell; }
+        const wouldMove = bestComp >= 0 && bestComp !== c && (!ownOk || (bestArea >= areas[c] * 3 && bestD * CS <= 0.8));
+        /* 同点拒否（2026-12-06、公開手法の取り込み第1弾）：移す先の候補が複数あり、
+         * 1位と2位の面積差が15%以内なら、どちらが名前の指す床か決められないので移さない。
+         * 自分の領域が種に使えない（面が無い囲み）場合は名前を種にせず、候補だった
+         * 領域のゾーンに amb として残す（要確認側）。自分の領域が使える場合は、
+         * 内包（名前が書かれている領域）が梯子の一段目として勝つので種は自分のまま */
+        let tie = false;
+        if (wouldMove && candMap.size >= 2) {
+          const cs = [...candMap.entries()].map(([k, v]) => ({ comp: k, ...v })).sort((a, b) => (b.area - a.area) || (a.d - b.d));
+          if (cs[1].area >= cs[0].area * 0.85) tie = true;
+        }
+        if (diag) diag.push({ t: t.t, x: t.x, y: t.y, own: c, ownArea: Math.round(areas[c] * 100) / 100, ownOk: !!ownOk, cands: [...candMap.entries()].map(([k, v]) => ({ comp: k, area: Math.round(v.area * 100) / 100, d: Math.round(v.d * CS * 100) / 100 })).sort((a, b) => b.area - a.area), moved: wouldMove && !tie, tie });
+        if (tie) {
+          if (!ownOk) {
+            for (const k of candMap.keys()) { if (!ambByComp.has(k)) ambByComp.set(k, []); ambByComp.get(k).push({ t: t.t, x: t.x, y: t.y }); }
+            continue;
+          }
+        } else if (wouldMove) { comp = bestComp; cell = bestCell; }
       }
       if (!roomSeeds.has(comp)) roomSeeds.set(comp, []);
       roomSeeds.get(comp).push({ t: t.t, x: t.x, y: t.y, cell });
@@ -282,6 +304,7 @@ export function computeZones({ segs = [], faces = [], texts = [], doors = [], ma
       if (ns.length) { const cnt = {}; ns.forEach(t => { cnt[t.t] = (cnt[t.t] || 0) + 1; }); nm = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0][0]; }
       made = [{ name: nm, cells, sx: null, sy: null }];
     }
+    const zoneStart = zones.length;
     for (const z of made) {
       const idx = zones.length;
       z.cells.forEach(c => { zoneCell[c] = idx; });
@@ -289,6 +312,8 @@ export function computeZones({ segs = [], faces = [], texts = [], doors = [], ma
       if (sx == null) { let ax = 0, ay = 0; const step = Math.max(1, Math.floor(z.cells.length / 400)); let n = 0; for (let k = 0; k < z.cells.length; k += step) { ax += (z.cells[k] % W); ay += ((z.cells[k] / W) | 0); n++; } sx = gx + (ax / n + 0.5) * CS; sy = gy + (ay / n + 0.5) * CS; }
       zones.push({ name: z.name, faces: [], area: Math.round(z.cells.length * CS * CS * 10) / 10, x: Math.round(sx * 100) / 100, y: Math.round(sy * 100) / 100 });
     }
+    /* 同点で決められなかった名前は、この領域から作った最初のゾーンに amb として残す */
+    if (ambByComp.has(comp) && zones.length > zoneStart) zones[zoneStart].amb = ambByComp.get(comp);
   }
 
   /* 6) 区画をゾーンへ：区画の中を格子で数え、一番多く入ったゾーンに決める
