@@ -1,5 +1,5 @@
 /* 単価マスター・設定・使い方・初めての案内・見本の案件 */
-import { state, registerView, setTop, go, saveSettings, saveKV, masterItems, categories, newProject, applyTheme, reload, render, APP_VERSION, APP_DATE, opts, flush } from './app.js';
+import { state, registerView, setTop, go, saveSettings, saveKV, masterItems, categories, catalogEntries, newProject, applyTheme, reload, render, APP_VERSION, APP_DATE, opts, flush } from './app.js';
 import { MEASURES, KINDS, DEFAULTS } from './calc.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
@@ -7,6 +7,7 @@ import { BUILTIN_ITEMS } from './master-data.js';
 import { loadPreset, clearPreset, describePreset } from './finpreset.js';
 import { icon, esc, yen, toast, modal, ask, share, matchItem, $ } from './ui.js';
 import { codesOfItem, normCodes } from './hinban.js';
+import { normCatEntry, catKey, catMakerName, CAT_MAKERS } from './hinbancat.js';
 
 /* ---------- 単価マスター ---------- */
 registerView('master', async el => {
@@ -22,7 +23,16 @@ registerView('master', async el => {
       <label class="btn" style="cursor:pointer">${icon('up')}CSVで取り込む<input type="file" id="mimp" accept=".csv,text/csv" hidden></label>
     </div>
     <div class="catchips" id="mcat"></div>
-    <div class="card" style="padding:6px 8px"><div class="tablewrap"><table class="list"><thead><tr><th>品目・規格</th><th class="hide-m">区分・数え方</th><th>単位</th><th class="r">単価（円）</th><th></th></tr></thead><tbody id="mbody"></tbody></table></div></div>`;
+    <div class="card" style="padding:6px 8px"><div class="tablewrap"><table class="list"><thead><tr><th>品目・規格</th><th class="hide-m">区分・数え方</th><th>単位</th><th class="r">単価（円）</th><th></th></tr></thead><tbody id="mbody"></tbody></table></div></div>
+    <div class="card" style="margin-top:12px">
+      <h3 style="margin:2px 0 6px">品番カタログ（仕上げで選ぶ用）</h3>
+      <p class="small muted" style="margin:0 0 8px">メーカーの品番の一覧です。部屋の仕上げを決める時に、品番・品名・シリーズで探して選べます。代表色のある品番を選ぶと、3Dの「仕上げで色分け」でその色味に寄ります（実際の色の近似です）。組み込み分はメーカー公式の価格表・商品ページから作りました。CSVで書き出す・取り込むができ、取り込んだ分は同じ品番の組み込み分より優先されます。</p>
+      <div class="row">
+        <span class="small" id="catcount"></span>
+        <button class="btn" id="catexp">${icon('down')}CSVで書き出す</button>
+        <label class="btn" style="cursor:pointer">${icon('up')}CSVで取り込む<input type="file" id="catimp" accept=".csv,text/csv" hidden></label>
+      </div>
+    </div>`;
   /* 品番の保存：組み込み品目は codeOverrides（配列で持つ。読む時は文字列でもよい）、自分の品目は項目の codes と code（先頭）に持つ */
   const saveCodes = async (id, raw) => {
     const list = normCodes(raw);
@@ -104,8 +114,47 @@ registerView('master', async el => {
     catch (err) { toast(err.message, { bad: true }); }
     e.target.value = '';
   };
+  /* 品番カタログの件数・CSV */
+  const drawCat = () => { const elc = $('#catcount'); if (elc) elc.textContent = `全 ${catalogEntries().length} 件（自分で足した分 ${state.hinbanCatalog.length} 件）`; };
+  $('#catexp').onclick = async () => {
+    const qv = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const rows = [['メーカー', 'シリーズ', '品番', '品名', '色柄', '規格', '標準価格', '代表色'], ...catalogEntries().map(e => [catMakerName(e.mk), e.series, e.code, e.name, e.color, e.spec, e.price, e.tint])];
+    await share(new Blob(['﻿' + rows.map(r => r.map(qv).join(',')).join('\r\n')], { type: 'text/csv' }), 'KAKU_品番カタログ.csv');
+  };
+  $('#catimp').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const n = await importCatalogCsv(await f.text()); toast(`品番カタログに ${n} 件を取り込みました`); drawCat(); }
+    catch (err) { toast(err.message, { bad: true }); }
+    e.target.value = '';
+  };
+  drawCat();
   draw();
 });
+
+/* 品番カタログのCSV取り込み（見出し：メーカー,シリーズ,品番,品名,色柄,規格,標準価格,代表色）。
+ * 取り込んだ分は KV の hinbanCatalog に持ち、同じメーカー＋品番の組み込み分より優先される */
+async function importCatalogCsv(text) {
+  const rows = parseCsv(text);
+  if (!rows.length) throw new Error('CSVが空です。');
+  const h = rows[0].map(x => x.trim());
+  const ix = k => h.indexOf(k);
+  if (ix('品番') < 0) throw new Error('1行目に「品番」の見出しが必要です（書き出したCSVの形で）。');
+  const mkOf = s => { const v = String(s || '').trim(); const hit = Object.entries(CAT_MAKERS).find(([, name]) => name === v); return hit ? hit[0] : v; };
+  const get = (r, k) => ix(k) >= 0 ? r[ix(k)] : '';
+  const list = [...(state.hinbanCatalog || [])];
+  let n = 0;
+  for (const r of rows.slice(1)) {
+    const e = normCatEntry({ mk: mkOf(get(r, 'メーカー')), series: get(r, 'シリーズ'), code: r[ix('品番')], name: get(r, '品名'), color: get(r, '色柄'), spec: get(r, '規格'), price: get(r, '標準価格'), tint: get(r, '代表色') });
+    if (!e) continue;
+    const key = e.mk + '|' + catKey(e.code);
+    const at = list.findIndex(x => { const y = normCatEntry(x); return y && (y.mk + '|' + catKey(y.code)) === key; });
+    if (at >= 0) list[at] = e; else list.push(e);
+    n++;
+  }
+  state.hinbanCatalog = list;
+  await saveKV('hinbanCatalog', state.hinbanCatalog);
+  return n;
+}
 
 function parseCsv(text) {
   const rows = []; let row = [], f = '', q = false;

@@ -2,8 +2,9 @@
  * 前のKAKUの3D（壁の組み立て・ドアの切り抜き・質感・タップで寸法と数量の根拠）をそのまま使う。
  * 新しい画面の案件（図面・部屋・器具・照明・分電盤）を前のKAKUの形に直して渡し、全画面の層に出す。
  * 前のKAKUの保存（案件一覧）には何も足さない。閉じたら層ごと消す。 */
-import { opts, masterItems } from './app.js';
+import { opts, masterItems, catalogEntries } from './app.js';
 import { finCode } from './hinban.js';
+import { tintOfCode, normTint } from './hinbancat.js';
 import { oldType } from './legacy.js';
 import { planCH } from './drawing.js';
 import { lightWires, typeFixMap } from './project.js';
@@ -14,8 +15,10 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const DEMO = /解体|撤去|はがし|剥がし|斫り|はつり/;
 
 /* 部屋ごとの仕上げ：その部屋に掛かっている明細の行（床・壁・天井の面積、巾木の長さ）から品目を拾う。
- * 品番も一緒に拾って codes に入れる（3Dで「実際の品番」を出すため。行の品番が優先、無ければマスターの品番） */
-function finishes(p, r, M) {
+ * 品番も一緒に拾って codes に入れる（3Dで「実際の品番」を出すため。行の品番が優先、無ければマスターの品番）。
+ * 代表色も tints に入れる（3Dの「仕上げで色分け」で、その品番の色味に寄せるため。
+ * 行に持っている色が優先、無ければ品番カタログを品番で引く。どちらも無ければ色は変えない） */
+function finishes(p, r, M, CAT) {
   const o = {}, ll = {};
   (p.lines || []).forEach(l => {
     const b = l.basis; if (!b || !l.itemId || l.kind === 'labor') return;
@@ -27,6 +30,9 @@ function finishes(p, r, M) {
   const codes = {};
   ['floor', 'wallFin', 'ceilFin', 'haba'].forEach(k => { if (o[k]) codes[k] = finCode(ll[k], M && M.get(o[k])); });
   if (Object.keys(codes).length) o.codes = codes;
+  const tints = {};
+  ['floor', 'wallFin', 'ceilFin', 'haba'].forEach(k => { if (o[k] && codes[k]) { const t = normTint(ll[k] && ll[k].tint) || (CAT ? tintOfCode(CAT, codes[k]) : ''); if (t) tints[k] = t; } });
+  if (Object.keys(tints).length) o.tints = tints;
   return o;
 }
 
@@ -109,9 +115,10 @@ export function toOld(p) {
     hang: (plan.hangWalls || []).filter(w => w && w.a && w.b && w.drop > 0),
     faces: plan.faces.map((f, k) => ({ i: f.i, no: k + 1, name: f.name || '', area: f.area, peri: f.peri, ch: f.ch || 0, poly: f.poly })) };
   const M3 = new Map(masterItems().map(i => [i.id, i]));
+  const CAT = catalogEntries();
   const rooms = p.rooms.filter(r => r.src === 'plan').map((r, k) => ({
     id: r.id, name: r.name, plan: true, faces: r.faces || [], ch: Number(r.h) > 0 ? Number(r.h) : ch0,
-    color: Number.isFinite(r.color) ? r.color : k, area: Number(r.area) || 0, openW: 0, ...finishes(p, r, M3)
+    color: Number.isFinite(r.color) ? r.color : k, area: Number(r.area) || 0, openW: 0, ...finishes(p, r, M3, CAT)
   }));
   const places = (d.lights || []).map(x => ({ id: x.id, item: x.item, where: 'pt', p: [x.x, x.y], count: 1 }));
   (d.panels || (d.panel ? [{ id: 'P1', x: d.panel[0], y: d.panel[1] }] : [])).forEach((q, k) => places.push({ id: 'panel' + k, item: 'e-panel', where: 'pt', p: [q.x, q.y], rot: q.rot || 0, count: 1 }));

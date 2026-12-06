@@ -4,6 +4,7 @@ import * as sync from './sync.js';
 import * as undoer from './undo.js';
 import { DEFAULTS } from './calc.js';
 import { normCodes } from './hinban.js';
+import { builtinCatalog, mergeCatalog } from './hinbancat.js';
 import { BUILTIN_ITEMS, CATEGORIES } from './master-data.js';
 import { icon, esc, toast, showError, $ } from './ui.js';
 
@@ -17,6 +18,7 @@ export const state = {
   priceOverrides: {},
   codeOverrides: {},
   customItems: [],
+  hinbanCatalog: [],
   route: { name: 'home' }
 };
 
@@ -41,6 +43,9 @@ export function masterItems() {
   ];
 }
 export const categories = () => [...CATEGORIES, ...(state.customItems.length ? [['custom', '自分で足した品目']] : [])];
+
+/* 品番カタログ（組み込み＋利用者がCSVで足した分。仕上げを選ぶ場の検索と、3Dの代表色に使う） */
+export const catalogEntries = () => mergeCatalog(builtinCatalog(), state.hinbanCatalog);
 
 /* ---------- 保存（打っている間はまとめて、0.4秒止まったら保存） ---------- */
 const pending = new Map();
@@ -132,7 +137,7 @@ export async function saveSettings() {
   catch (e) { toast(e.message, { bad: true }); }
 }
 export async function saveKV(key, val) {
-  try { await store.setKV(key, val); if (['company', 'priceOverrides', 'codeOverrides', 'customItems'].includes(key)) companySoon(); }
+  try { await store.setKV(key, val); if (['company', 'priceOverrides', 'codeOverrides', 'customItems', 'hinbanCatalog'].includes(key)) companySoon(); }
   catch (e) { toast(e.message, { bad: true }); throw e; }
 }
 
@@ -248,6 +253,7 @@ export async function reload() {
   state.priceOverrides = await store.getKV('priceOverrides', {});
   state.codeOverrides = await store.getKV('codeOverrides', {});
   state.customItems = await store.getKV('customItems', []);
+  state.hinbanCatalog = await store.getKV('hinbanCatalog', []);
 }
 
 export async function boot() {

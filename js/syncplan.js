@@ -30,7 +30,7 @@ export const COMPANY_FILE = '_KAKU_会社の設定.kaku.json';
 const LOCAL_ONLY = ['theme', 'noticeSeen', 'introSeen', 'lastBackup'];
 export function companyPack(kv) {
   const settings = { ...(kv.settings || {}) }; LOCAL_ONLY.forEach(k => delete settings[k]);
-  return { company: kv.company || {}, priceOverrides: kv.priceOverrides || {}, codeOverrides: kv.codeOverrides || {}, customItems: kv.customItems || [], settings };
+  return { company: kv.company || {}, priceOverrides: kv.priceOverrides || {}, codeOverrides: kv.codeOverrides || {}, customItems: kv.customItems || [], hinbanCatalog: kv.hinbanCatalog || [], settings };
 }
 /* 中身が同じか比べるための短い印（並び順に左右されないように、キーを並べ替えて文字にする） */
 export function sig(o) {
