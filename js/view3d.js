@@ -228,7 +228,7 @@ async function open3D0(p0, { onClose, sheet = null, sheets = [] } = {}) {
     const b = (label, sh) => { const x = W.document.createElement('button'); x.type = 'button'; x.textContent = label; x.className = 'k3print';
       const on = sh ? sheet && sheet.key === sh.key : !sheet; x.style.cssText = 'white-space:nowrap;' + (on ? 'outline:2px solid #e65c32' : 'opacity:.8');
       x.onclick = ev => { ev.preventDefault(); if (on) return; open3D(p0, { onClose, sheet: sh, sheets }).catch(er => { try { window.alert(er.message); } catch (e2) {} }); }; bar.appendChild(x); };
-    sheets.forEach(sh => b(sh.title || '図', sh)); b('全部', null);
+    sheets.forEach((sh, k) => b(sh.title || `図 ${k + 1}`, sh)); b('全部', null);
     if (top) { top.style.flexWrap = 'wrap'; top.appendChild(bar); }
   } catch (e) { /* 出せなくても3Dは使える */ } }
   return W;

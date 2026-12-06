@@ -156,6 +156,66 @@ export function planCH(plan) {
   return best;
 }
 
+/* 図枠が取れない図面（JWWで階ごとの図が横に並ぶ等）で、区画の集まりから「図」の候補を作る。
+ * 3Dの図選び専用の予備で、解析の sheets が2つ未満の時だけ使う（2Dの印・除外には使わない）。
+ * すき間 0.5m 以内でくっつく区画を同じ図とし、区画3つ以上の集まりが2つ以上あり、
+ * 集まり同士が 0.1m 超のすき間で分かれ、全体を覆う集まりが無い時だけ返す。それ以外は []（分けられない）。
+ * 箱は隣の集まりとのすき間の半分まで広げる（図の間の線や、小さい区画も近い方の図に入る）。
+ * 名前は plan.titles（図面の大きい文字）から一番近い集まりに付ける（■ 1 F ■ → 1F） */
+export function clusterSheets(plan) {
+  const F = ((plan && plan.faces) || []).filter(f => f && f.poly && f.poly.length >= 3);
+  if (F.length < 6) return [];
+  const B = new Map(F.map(f => [f.i, faceBBox(f)]));
+  const ext = [Infinity, Infinity, -Infinity, -Infinity];
+  F.forEach(f => { const b = B.get(f.i); if (!b) return; if (b[0] < ext[0]) ext[0] = b[0]; if (b[1] < ext[1]) ext[1] = b[1]; if (b[2] > ext[2]) ext[2] = b[2]; if (b[3] > ext[3]) ext[3] = b[3]; });
+  const EW = ext[2] - ext[0], EH = ext[3] - ext[1];
+  if (!(EW > 0) || !(EH > 0)) return [];
+  /* 全体を覆う区画（幅も高さも全体の9割以上）は集まりの材料にしない（全部の図をつないでしまうため） */
+  const use = F.filter(f => { const b = B.get(f.i); return b && ((b[2] - b[0]) < EW * 0.9 || (b[3] - b[1]) < EH * 0.9); });
+  if (use.length < 6) return [];
+  const GAP = 0.5, par = use.map((_, k) => k);
+  const find = k => { while (par[k] !== k) { par[k] = par[par[k]]; k = par[k]; } return k; };
+  for (let a = 0; a < use.length; a++) for (let c = a + 1; c < use.length; c++) {
+    const A = B.get(use[a].i), C = B.get(use[c].i);
+    if (A[0] - GAP <= C[2] && C[0] - GAP <= A[2] && A[1] - GAP <= C[3] && C[1] - GAP <= A[3]) { const ra = find(a), rc = find(c); if (ra !== rc) par[ra] = rc; }
+  }
+  const groups = new Map();
+  use.forEach((f, k) => { const r = find(k); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(f); });
+  const plans = [...groups.values()].filter(g => g.length >= 3).map(g => {
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    g.forEach(f => { const b = B.get(f.i); if (b[0] < box[0]) box[0] = b[0]; if (b[1] < box[1]) box[1] = b[1]; if (b[2] > box[2]) box[2] = b[2]; if (b[3] > box[3]) box[3] = b[3]; });
+    return { box, n: g.length, gap: Infinity };
+  });
+  if (plans.length < 2) return [];
+  for (const p of plans) if ((p.box[2] - p.box[0]) >= EW * 0.9 && (p.box[3] - p.box[1]) >= EH * 0.9) return [];   // 全体を覆う集まりがある
+  for (let a = 0; a < plans.length; a++) for (let c = a + 1; c < plans.length; c++) {
+    const A = plans[a].box, C = plans[c].box;
+    const sep = Math.max(Math.max(C[0] - A[2], A[0] - C[2]), Math.max(C[1] - A[3], A[1] - C[3]));   // どちらかの軸で離れている量（重なると負）
+    if (sep <= 0.1) return [];   // 重なる・近すぎる集まりがある＝境が引けない
+    plans[a].gap = Math.min(plans[a].gap, sep); plans[c].gap = Math.min(plans[c].gap, sep);
+  }
+  /* 並びは sheetsOf と同じ（上の図から、同じ高さは左から） */
+  plans.sort((p, q) => Math.abs(q.box[3] - p.box[3]) > 1 ? q.box[3] - p.box[3] : p.box[0] - q.box[0]);
+  const T = ((plan && plan.titles) || []).map(t => ({ s: String((t && t.t) || '').replace(/[■□◆◇\s　]/g, ''), x: t && t.x, y: t && t.y })).filter(t => t.s && t.s.length <= 20 && isFinite(t.x) && isFinite(t.y));
+  const out = plans.map((p, k) => {
+    const pad = Math.max(0.05, Math.min(1.5, p.gap / 2 - 0.02));
+    const box = [p.box[0] - pad, p.box[1] - pad, p.box[2] + pad, p.box[3] + pad];
+    return { box, title: '', kind: '', alt: false, use: true, band: true, key: `${Math.round(box[0] * 10)},${Math.round(box[1] * 10)}`, k };
+  });
+  /* 大きい文字は、一番近い集まり（2m以内）の名前にする。1つの集まりに複数あれば一番近い物 */
+  T.forEach(t => {
+    let bi = -1, bd = Infinity;
+    plans.forEach((p, k) => { const dx = Math.max(p.box[0] - t.x, t.x - p.box[2], 0), dy = Math.max(p.box[1] - t.y, t.y - p.box[3], 0), d = Math.hypot(dx, dy); if (d < bd) { bd = d; bi = k; } });
+    if (bi >= 0 && bd <= 2 && (!out[bi].title || bd < (out[bi]._td ?? Infinity))) { out[bi].title = t.s; out[bi]._td = bd; }
+  });
+  out.forEach(x => delete x._td);
+  /* 同じ名前が2つ以上ある時は（1つ目）（2つ目）を付ける（sheetsOf と同じ） */
+  const cnt = {}, seen = {};
+  out.forEach(x => { if (x.title) cnt[x.title] = (cnt[x.title] || 0) + 1; });
+  out.forEach(x => { if (x.title && cnt[x.title] > 1) x.title += `（${(seen[x.title] = (seen[x.title] || 0) + 1)}つ目）`; });
+  return out;
+}
+
 /* いくつかの区画を1部屋にまとめた時の面積と周長（前のKAKUの KAKU_groupGeom と同じ計算：
  * 面積は合計、周長は外まわり＝各区画の周長の合計 − 向かい合って接している辺の長さ×2） */
 export function groupGeom(faces) {

@@ -7,7 +7,7 @@ import { analyzeAll as analyzeFrame, VER as R2VER } from './reader2/index.js';
 import { groupRoles, ROLE } from './reader2/lines.js';
 import { modelFor, normalizeText, joinTexts } from './reader2/text.js';
 import { SYS, MANY, sysOptions, rebuild, PIPE_LOSS } from './piping.js';
-import { importDrawing, groupGeom, roomHoles, planCH, orderFaces as orderFacesOf } from './drawing.js';
+import { importDrawing, groupGeom, roomHoles, planCH, clusterSheets, orderFaces as orderFacesOf } from './drawing.js';
 import { readWithFixtures, oldFaceLights, roomOpenRuns, FIX_NAMES, FIX_ITEMS, FIX_WORDS } from './legacy.js';
 import { planView, roomColor } from './planview.js';
 import { classifyFixtureDisplay, classifyCluster, buildChairContexts, bareClusterFlags, nonObjectFlags, titleRegionFlags, slimSymFeat, SYM_VERDICTS, SYM_DICT } from './symdict.js';
@@ -2439,7 +2439,10 @@ function stepRooms(ctx) {
           const n = applyWin3d(p, wins); touch(p); draw(); if (wins.length) toast(`3Dの窓 ${wins.length} か所を、面している部屋の窓に入れました（${n} 部屋）`, { ms: 4000 });
         };
         /* 図が2つ以上ある図面は、どの図を3Dにするか選ぶ（使う印の図を先に。かつ「複数図面がある時に3Dにすると全部出ちゃう」） */
-        const SH = sheetsOf(p.drawing).filter(x => x.kind !== 'table'), list = [...SH.filter(x => x.use), ...SH.filter(x => !x.use)];
+        const SH = sheetsOf(p.drawing).filter(x => x.kind !== 'table');
+        let list = [...SH.filter(x => x.use), ...SH.filter(x => !x.use)];
+        /* 図枠が取れず図に分けられなかった図面（JWWで階ごとの図が並ぶ等）は、区画の集まりから図の候補を作る（3Dの図選び・印刷だけに使う予備。2Dの印・除外には使わない） */
+        if (list.length < 2) { const B = clusterSheets(p.drawing.plan); if (B.length >= 2) list = B; }
         const go3 = sheet => { flush(); toast('3Dを用意しています…'); open3D(p, { onClose, sheet, sheets: list }).catch(e => showError(e)); };
         if (list.length < 2) { go3(null); return; }
         const m = modal({ title: 'どの図を3Dにしますか', body: `<div class="small muted" style="margin-bottom:8px">選んだ図だけを3Dにします。3Dの上の帯で、ほかの図に切り替えられます。「印刷・PDF」は出している図だけになります。</div>
