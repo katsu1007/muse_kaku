@@ -4779,12 +4779,23 @@ function classifyClusterCore(f, userDict = [], ctx = null, scale = 1, guard = fa
     if (matchUserSym(u, eShort, eLong, f))
       return { verdict: "hit", category: u.name, score: 1, short, long, mine: true };
   }
+  /* 100×100 の小さい四角は洗面器ではない（2026-12-06、村中さんの目での判定：
+   * 日本モウルドの 100×100 ×4 は「不明。ただし洗面（手洗器・洗面器）ではない」。
+   * 形の辞書が当たる前にここで止める。利用者の自分の辞書はこの上（先に判定済み）
+   * で優先する。寸法は実寸 mm（eShort／eLong）。 */
+  if (eShort >= 80 && eShort <= 130 && eLong >= 80 && eLong <= 130 && eLong / Math.max(1, eShort) <= 1.3) {
+    return { verdict: "unknown", category: null, score: 0, short, long, sizeVeto: 'not-washbasin' };
+  }
   /* 疎な小記号の候補（js/sparsecand.js が閉じた輪郭＋寸法の帯だけで拾った物）：
    * 形の辞書判定はしていないので、確定にはせず「類似」止まりでカテゴリだけ出す。
    * 確認リストでは状態も「要確認」に落とす（js/review.js・js/project.js の配線）。
-   * 文脈（椅子への付け替え・衛生ルート）でも確定に上げない */
-  if (f.sparse === 'basin' || f.sparse === 'sink') {
-    return { verdict: "near", category: f.sparse === 'basin' ? '洗面器' : '流し台', score: 0, short, long, second: null, secondScore: 0, chairScore: 0, capped: true, sparse: f.sparse };
+   * 文脈（椅子への付け替え・衛生ルート）でも確定に上げない。
+   * 第2弾（2026-12-07）：エアコン・モニターは近くの文字が根拠。棚は今回
+   * 入れていない（js/sparsecand.js の BANDS の注記参照）。
+   * どれも sparse の印が付くので自動決着・型の伝播の対象外は変わらない */
+  const SPARSE_CATS = { basin: '洗面器', sink: '流し台', 'ac-wall': 'エアコン', 'ac-big': 'エアコン', monitor: 'モニター' };
+  if (f.sparse && SPARSE_CATS[f.sparse]) {
+    return { verdict: "near", category: SPARSE_CATS[f.sparse], score: 0, short, long, second: null, secondScore: 0, chairScore: 0, capped: true, sparse: f.sparse };
   }
   const r = classifySymbol({ short, long, arcShare: f.arcShare != null ? f.arcShare : null, closed: f.closed != null ? f.closed : null, innerClosed: null, dividers: f.dividers != null ? f.dividers : null, medRel: f.medRel != null ? f.medRel : null, n: f.n != null ? f.n : null }, sc);
   /* 水栓の証拠分岐：素の1位が小便器の時だけ、水栓の形の証拠で洗面器に決着させる */

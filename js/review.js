@@ -15,11 +15,16 @@ export const RV_LABEL = { confirmed: '確定', near: '類似', check: '要確認
 export const RV_ORDER = { check: 0, near: 1, confirmed: 2 };
 
 /* 辞書のカテゴリ → 器具の種類（「種類を変える」の候補の先頭に出すためだけの対応。
- * 対応が無いカテゴリは候補に出ないだけで、全種類の一覧から選べる） */
+ * 対応が無いカテゴリは候補に出ないだけで、全種類の一覧から選べる）
+ * キーがここにあるカテゴリは家具側の候補として確認リストに出る（project.js の
+ * FURN_CAND_CATS）。値が null の物（エアコン・モニター）は見積の種類が無い
+ * ため、種類を選ばずに採用はできない（project.js:2255 の if (!t) return）。
+ * 確認リストで要確認として見せるだけの扱い */
 export const CATEGORY_TYPE = {
   '洋式大便器': 'toilet', '和式便器': 'toilet', '小便器': 'urinal',
   '洗面器': 'counter', '手洗い': 'sink', '流し・SK': 'sink', '流し台': 'sink',
   '浴槽': 'bath', 'キッチン・洗濯設備': 'kitchen', '掃除流し': 'slop',
+  'エアコン': null, 'モニター': null,
 };
 
 /* ---------- 状態の写し（§1.1） ---------- */
@@ -236,6 +241,14 @@ export function typeCandidates(e, allTypes) {
 
 const r2 = v => (typeof v === 'number' && v > 0) ? Math.round(v * 100) / 100 : null;
 
+/* 疎な小記号の候補（js/sparsecand.js）の「根拠」の文。辞書の形判定はしていない
+ * ことを正直に書く。文字が根拠の物（エアコン・モニター）は文字も書く */
+function sparseFurnReason(sparse) {
+  if (sparse === 'ac-wall' || sparse === 'ac-big') return '「AC」の文字が近くにあり、閉じた輪郭と寸法の帯で拾った候補です（辞書の形判定はしていません）';
+  if (sparse === 'monitor') return '「モニター」の文字が近くにあり、閉じた輪郭と寸法の帯で拾った候補です（辞書の形判定はしていません）';
+  return '閉じた輪郭と寸法の帯だけで拾った候補です（辞書の形判定はしていません）';
+}
+
 /* 器具の「根拠」と「反対証拠」の文。材料は symList の表示判定＋typefix */
 function fxReason(e, fixNames) {
   const nm = t => fixNames[t] || t;
@@ -303,13 +316,13 @@ export function buildReviewQueue(ctx) {
   /* 家具側の候補（辞書が衛生器具に当たった物だけが材料として渡ってくる） */
   for (const e of (ctx && ctx.furn) || []) {
     /* 疎な小記号の候補（js/sparsecand.js）は「要確認」止まり：状態も要確認にし、
-     * 根拠は「閉じた輪郭と寸法だけ」と正直に書く（辞書の形判定はしていない） */
+     * 根拠は正直に書く（辞書の形判定はしていない。文字が根拠の物は文字も書く） */
     const st = e.state === 'check' ? 'check' : 'near';
     if (e.decision) { done.push({ kind: 'furn', key: e.j, state: st, decision: e.decision, title: `家具の候補 ${e.category || ''}` }); continue; }
     items.push({
       kind: 'furn', key: e.j, state: st, b: e.b || null, money: true,
       title: `家具の中の候補 ${e.category || ''}`,
-      reason: e.sparse ? '閉じた輪郭と寸法の帯だけで拾った候補です（辞書の形判定はしていません）' : fxReason({ verdict: 'near', ...e }, fixNames),
+      reason: e.sparse ? sparseFurnReason(e.sparse) : fxReason({ verdict: 'near', ...e }, fixNames),
       counter: e.sparse ? '' : fxCounter(e),
       countable: countable.has(CATEGORY_TYPE[e.category]),
       sig: ['furn', st, e.category || '', r2(e.score) || '', e.second || '', r2(e.secondScore) || '', e.sizeVeto || '', e.sparse ? 'sparse' : ''].join('|'),

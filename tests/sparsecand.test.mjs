@@ -96,3 +96,100 @@ test('確認リスト：sparse の候補は「要確認」の状態で出て、�
   assert.match(sp.reason, /閉じた輪郭と寸法/);
   assert.equal(nm.state, 'near');
 });
+
+/* ==== 第2弾（2026-12-07、Manus吸収）：エアコン・モニター ==== */
+/* 壁掛けAC：破線の 250×800 の四角＋対角線1本、「AC」文字 0.10m */
+const acWallDsegs = [
+  [0, 0, 0.25, 0], [0.25, 0, 0.25, 0.8], [0.25, 0.8, 0, 0.8], [0, 0.8, 0, 0],
+  [0, 0.8, 0.25, 0],
+];
+const acText = [{ t: 'AC', x: 0.125, y: 0.5 }];
+
+test('壁掛けAC：破線の四角＋対角線＋「AC」文字で候補になる', () => {
+  const out = detectSparseCandidates({ segs: [], dsegs: acWallDsegs, texts: acText });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].sparse, 'ac-wall');
+  assert.equal(out[0].short, 250);
+  assert.equal(out[0].long, 800);
+});
+
+test('壁掛けAC：文字が無い・文字が遠い（0.5m）時は候補にならない', () => {
+  assert.equal(detectSparseCandidates({ segs: [], dsegs: acWallDsegs }).length, 0);
+  assert.equal(detectSparseCandidates({ segs: [], dsegs: acWallDsegs, texts: [{ t: 'AC', x: 0.125, y: 0.9 }] }).length, 0);
+});
+
+/* 800×1000型AC：破線の 800×1000 の四角＋対角線2本、「AC」文字 0.10m */
+const acBigDsegs = [
+  [0, 0, 0.8, 0], [0.8, 0, 0.8, 1.0], [0.8, 1.0, 0, 1.0], [0, 1.0, 0, 0],
+  [0, 1.0, 0.8, 0], [0, 0, 0.8, 1.0],
+];
+
+test('800×1000型AC：破線の四角＋対角線2本＋「AC」文字で候補になる', () => {
+  const out = detectSparseCandidates({ segs: [], dsegs: acBigDsegs, texts: [{ t: 'AC', x: 0.4, y: 0.6 }] });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].sparse, 'ac-big');
+  assert.equal(out[0].short, 800);
+  assert.equal(out[0].long, 1000);
+});
+
+/* モニター：破線の 50×727 のただの四角、半角カナ「ﾓﾆﾀｰ」文字 0.30m */
+const monDsegs = [
+  [0, 0, 0.05, 0], [0.05, 0, 0.05, 0.727], [0.05, 0.727, 0, 0.727], [0, 0.727, 0, 0],
+];
+const monText = [{ t: 'ﾓﾆﾀｰ', x: 0.325, y: 0.3635 }];
+
+test('モニター：破線のただの四角＋「ﾓﾆﾀｰ」文字で候補になる（半角カナも読む）', () => {
+  const out = detectSparseCandidates({ segs: [], dsegs: monDsegs, texts: monText });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].sparse, 'monitor');
+  assert.equal(out[0].short, 50);
+  assert.equal(out[0].long, 727);
+});
+
+test('モニター：全角「モニター」でも候補になる／文字が無い・遠い（0.8m）時は出ない', () => {
+  assert.equal(detectSparseCandidates({ segs: [], dsegs: monDsegs, texts: [{ t: 'モニター', x: 0.325, y: 0.3635 }] }).length, 1);
+  assert.equal(detectSparseCandidates({ segs: [], dsegs: monDsegs }).length, 0);
+  assert.equal(detectSparseCandidates({ segs: [], dsegs: monDsegs, texts: [{ t: 'ﾓﾆﾀｰ', x: 0.825, y: 0.3635 }] }).length, 0);
+});
+
+/* 100×100 の否定：4件とも候補化しないし、洗面器の判定にもならない */
+test('100×100の四角はsparseの候補にならず、洗面器でもない', () => {
+  const sq = [[0, 0, 0.1, 0], [0.1, 0, 0.1, 0.1], [0.1, 0.1, 0, 0.1], [0, 0.1, 0, 0]];
+  assert.equal(detectSparseCandidates({ segs: sq }).length, 0);
+  const r = classifyCluster({ b: [0, 0, 0.1, 0.1], short: 100, long: 100, arcShare: 0, closed: true, dividers: 0, n: 4 }, []);
+  assert.equal(r.verdict, 'unknown');
+  assert.equal(r.category, null);
+  assert.equal(r.sizeVeto, 'not-washbasin');
+});
+
+test('100×100でも村中さんが教えた物は否定ガードより先に当たる', () => {
+  const r = classifyCluster({ b: [0, 0, 0.1, 0.1], short: 100, long: 100, arcShare: 0, closed: true, dividers: 0, n: 4 }, [{ name: '排水口', short: 100, long: 100 }]);
+  assert.equal(r.category, '排水口');
+  assert.notEqual(r.sizeVeto, 'not-washbasin');   /* 教えた物は否定ガードが付かない */
+});
+
+test('辞書判定：sparse のエアコン・モニターは要確認でカテゴリだけ出す', () => {
+  for (const [sparse, cat, short, long] of [['ac-wall', 'エアコン', 250, 800], ['ac-big', 'エアコン', 800, 1000], ['monitor', 'モニター', 50, 727]]) {
+    const r = classifyCluster({ b: [0, 0, short / 1000, long / 1000], short, long, arcShare: 0, closed: true, dividers: 1, n: 5, sparse }, []);
+    assert.equal(r.verdict, 'near');
+    assert.equal(r.category, cat);
+    assert.equal(r.sparse, sparse);
+  }
+});
+
+test('確認リスト：sparse のエアコンは「要確認」で、理由に「AC」の文字を明記する', () => {
+  const q = buildReviewQueue({
+    fixtures: [],
+    furn: [
+      { j: 0, b: [0, 0, 0.25, 0.8], category: 'エアコン', score: 0, second: null, secondScore: 0, sizeVeto: null, sparse: 'ac-wall', state: 'check', decision: null },
+      { j: 1, b: [0, 0, 0.05, 0.727], category: 'モニター', score: 0, second: null, secondScore: 0, sizeVeto: null, sparse: 'monitor', state: 'check', decision: null },
+    ],
+    faces: [], fixNames: {}, countableTypes: [],
+  });
+  const items = q.rows.map(r => r.item || r.items[0]);
+  const ac = items.find(i => i.key === 0), mn = items.find(i => i.key === 1);
+  assert.equal(ac.state, 'check');
+  assert.match(ac.reason, /「AC」の文字/);
+  assert.equal(mn.state, 'check');
+  assert.match(mn.reason, /「モニター」の文字/);
+});

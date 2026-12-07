@@ -24,6 +24,16 @@
  *   - 輪の内側に線が1本以上ある（空の四角＝柱・表のセルを落とす）
  *   - 既にある器具・家具候補と重なる物は出さない（二重に数えない）
  * 座標はメートル、寸法は mm。scale は辞書判定と同じ寸法の自動補正（実寸＝raw/scale）。
+ *
+ * 第2弾（2026-12-07、Manus吸収・村中さん確認済み11件のうち10件）：エアコン7・
+ * モニター3。文字が根拠で、帯に入る輪の近くに決め手の文字（「AC」／「モニター」）
+ * がある時だけ出す（text）。文字は候補の中心から文字の基準点までの距離で測る
+ * （実測：AC 0.09〜0.14m・モニター 0.09〜0.57m）。モニターは輪の内側に線が無い
+ * （ただの四角）ため innerMin: 0 で、代わりに面積の帯を狭くしてある。
+ * 棚1件は入れていない：対象の輪が外からの曲線に横切られて寄せ集めに吸われ、
+ * 帯に当たらないため（BANDS の注記参照）。100×100 の4件（村中さん「不明。
+ * ただし洗面ではない」）はどの帯にも入らないので候補化しない（否定の決まりは
+ * js/symdict.js 側）。
  */
 
 import { polygonizeFaces } from './polygonize.js';
@@ -31,12 +41,31 @@ import { polygonizeFaces } from './polygonize.js';
 const MAX_SEG = 2.2;      /* 輪郭化に使う線の長さ上限（m）。壁の長線を材料にしない */
 const FILL_MIN = 0.9;     /* 面の面積 ÷ 外形の面積の下限 */
 const VERT_MAX = 16;      /* 輪の頂点数の上限（角＋辺の上の結節点だけの四角形に絞る） */
-const AREA_MIN = 0.15, AREA_MAX = 0.85;   /* 面積（㎡）の sanity 帯 */
-/* 寸法の帯（mm・実寸）。実測：洗面台 490×502、流し台 505×1200 */
+const AREA_MIN = 0.15, AREA_MAX = 0.85;   /* 面積（㎡）の sanity 帯（帯に area が無い時の既定） */
+/* 寸法の帯（mm・実寸）。実測：洗面台 490×502、流し台 505×1200。
+ * text：決め手の文字（候補の中心から文字の基準点まで maxD m 以内にあること）。
+ * innerMin：輪の内側の線の本数の下限（既定1。ただの四角の物は 0）。
+ * area：面の面積の帯（㎡。既定は AREA_MIN〜AREA_MAX）。 */
 const BANDS = [
   { kind: 'basin', short: [450, 545], long: [450, 575], ratioMax: 1.3 },
   { kind: 'sink', short: [460, 555], long: [1080, 1320], ratioMin: 1.9 },
+  /* 第2弾（2026-12-07、Manus吸収）。実測：壁掛けAC 200〜250×800（対角線1本）・
+   * 800×1000型AC（対角線2本）・モニター 50×727／50×1200（ただの四角） */
+  { kind: 'ac-wall', short: [180, 270], long: [750, 850], ratioMin: 2.9, text: { re: /^AC$/, maxD: 0.20 } },
+  { kind: 'ac-big', short: [750, 850], long: [950, 1050], ratioMin: 1.1, text: { re: /^AC$/, maxD: 0.20 } },
+  { kind: 'monitor', short: [40, 60], long: [700, 1250], text: { re: /モニター/, maxD: 0.65 }, innerMin: 0, area: [0.03, 0.08] },
+  /* 棚（1200×300）は入れていない：対象 SYM-00034 の輪は外から来た曲線（弧）に
+   * 横切られていて頂点36・占有率0.88で、上の面（0.81×0.14）と辺を共有して
+   * 1.2×0.43 の寄せ集めに吸われ、帯に当たらない。面の貼り合わせを変えるか
+   * 辺から四角を直接探す別の仕組みが要るため、今回は見送り（記録：ADOPT3）。
+   * なお帯だけ入れて試した時は下側シートの 300×1200 が1件出たが、対象は
+   * 拾えなかったため帯ごと外した */
 ];
+/* 面の貼り合わせの上限は帯の外形から決める（第1弾の値 1.33m・0.56m・0.85㎡を下限に。
+ * 800×1000型ACは対角線で4つの三角に割れるため、貼り合わせた短辺 0.80m が要る） */
+const MERGE_LONG = Math.max(1.33, ...BANDS.map(b => b.long[1] / 1000));
+const MERGE_SHORT = Math.max(0.56, ...BANDS.map(b => b.short[1] / 1000));
+const MERGE_AREA = Math.max(AREA_MAX, ...BANDS.map(b => (b.area ? b.area[1] : AREA_MAX)));
 
 const q3 = v => Math.round(v * 1000) / 1000;
 const shoe = P => { let a = 0; for (let i = 0, j = P.length - 1; i < P.length; j = i++) a += (P[j][0] + P[i][0]) * (P[j][1] - P[i][1]); return a / 2; };
@@ -44,10 +73,10 @@ const shoe = P => { let a = 0; for (let i = 0, j = P.length - 1; i < P.length; j
 /* 仕切り線で割れた面を、帯の外形に収まる範囲でだけ貼り合わせる。
  * 洗面台の仕切り線のように、記号の内側の線が輪郭の辺から辺まで届くと、
  * 輪郭化では記号が2つの面に割れる（実測：490×500 が 420×500＋70×500 に）。
- * 辺を共有する面同士を、外形が帯の上限（長辺1.33m・短辺0.56m・面積0.85㎡）
- * を超えない範囲で union-find で寄せ、寄せた組を1つの輪として扱う。
+ * 辺を共有する面同士を、外形が帯の上限（MERGE_LONG・MERGE_SHORT・MERGE_AREA。
+ * 帯の外形から決める。第1弾の 1.33m・0.56m・0.85㎡が下限）を超えない範囲で
+ * union-find で寄せ、寄せた組を1つの輪として扱う。
  * 部屋のように大きな面の連なりは上限ですぐ止まる */
-const MERGE_LONG = 1.33, MERGE_SHORT = 0.56;
 function mergeFaces(faces) {
   const n = faces.length;
   const par = new Int32Array(n); for (let i = 0; i < n; i++) par[i] = i;
@@ -78,7 +107,7 @@ function mergeFaces(faces) {
       const ga = groups.get(ra), gb = groups.get(rb);
       const b = [Math.min(ga.b[0], gb.b[0]), Math.min(ga.b[1], gb.b[1]), Math.max(ga.b[2], gb.b[2]), Math.max(ga.b[3], gb.b[3])];
       const w = b[2] - b[0], h = b[3] - b[1], area = ga.area + gb.area;
-      if (Math.max(w, h) > MERGE_LONG || Math.min(w, h) > MERGE_SHORT || area > AREA_MAX) continue;
+      if (Math.max(w, h) > MERGE_LONG || Math.min(w, h) > MERGE_SHORT || area > MERGE_AREA) continue;
       par[rb] = ra;
       groups.set(ra, { b, area, verts: ga.verts + gb.verts, members: ga.members + gb.members });
       groups.delete(rb);
@@ -88,13 +117,30 @@ function mergeFaces(faces) {
 }
 
 /* segs / dsegs: [[x1,y1,x2,y2], ...]（m）。fixtures / furn: [{ b }]（既にある物）。
+ * texts: [{ t, x, y }]（文字の基準点。帯に text がある物だけ決め手の文字を探す）。
  * 戻り値: 家具クラスタと同じ形の候補 [{ b, short, long, arcShare, closed, dividers, n, coreTiny, cornerArc, medRel, sparse }] */
-export function detectSparseCandidates({ segs = [], dsegs = [], fixtures = [], furn = [], scale = 1 } = {}) {
+export function detectSparseCandidates({ segs = [], dsegs = [], fixtures = [], furn = [], scale = 1, texts = [] } = {}) {
   const sc = (typeof scale === 'number' && Number.isFinite(scale) && scale > 0) ? scale : 1;
   const all = [...(segs || []), ...(dsegs || [])].filter(s => s && s.length >= 4 && (Math.abs(s[2] - s[0]) > 1e-9 || Math.abs(s[3] - s[1]) > 1e-9));
   if (!all.length) return [];
   const pool = all.filter(s => Math.hypot(s[2] - s[0], s[3] - s[1]) <= MAX_SEG);
   if (!pool.length) return [];
+  /* 帯ごとの決め手の文字の基準点（半角カナは NFKC で全角にそろえてから当てる） */
+  const textPts = new Map();
+  const textNear = (band, cx, cy) => {
+    if (!band.text) return true;
+    if (!textPts.has(band.kind)) {
+      const pts = [];
+      for (const w of texts || []) {
+        if (!w || typeof w.t !== 'string') continue;
+        const s = w.t.normalize('NFKC').trim();
+        if (band.text.re.test(s)) pts.push([w.x ?? 0, w.y ?? 0]);
+      }
+      textPts.set(band.kind, pts);
+    }
+    for (const [x, y] of textPts.get(band.kind)) if (Math.hypot(x - cx, y - cy) <= band.text.maxD) return true;
+    return false;
+  };
 
   let faces = [];
   try { faces = polygonizeFaces(pool) || []; } catch (e) { return []; }
@@ -123,16 +169,17 @@ export function detectSparseCandidates({ segs = [], dsegs = [], fixtures = [], f
   const out = [];
   for (const f of rings) {
     if (!f || f.verts < 4 || f.verts > VERT_MAX) continue;
-    if (!(f.area >= AREA_MIN && f.area <= AREA_MAX)) continue;
     const [x0, y0, x1, y1] = f.b;
     const w = x1 - x0, h = y1 - y0;
     if (!(w > 0) || !(h > 0)) continue;
     if (f.area < FILL_MIN * w * h) continue;   /* 外形だけ同じ変な形は落とす */
     const shortMm = Math.round(Math.min(w, h) * 1000), longMm = Math.round(Math.max(w, h) * 1000);
     const eShort = shortMm / sc, eLong = longMm / sc, ratio = longMm / Math.max(1, shortMm);
-    const band = BANDS.find(bd => eShort >= bd.short[0] && eShort <= bd.short[1] && eLong >= bd.long[0] && eLong <= bd.long[1]
-      && (bd.ratioMax == null || ratio <= bd.ratioMax) && (bd.ratioMin == null || ratio >= bd.ratioMin));
-    if (!band) continue;
+    /* 寸法と面積だけの一次ふるい（帯に area が無い時は AREA_MIN〜AREA_MAX） */
+    const sized = BANDS.filter(bd => eShort >= bd.short[0] && eShort <= bd.short[1] && eLong >= bd.long[0] && eLong <= bd.long[1]
+      && (bd.ratioMax == null || ratio <= bd.ratioMax) && (bd.ratioMin == null || ratio >= bd.ratioMin)
+      && f.area >= (bd.area ? bd.area[0] : AREA_MIN) && f.area <= (bd.area ? bd.area[1] : AREA_MAX));
+    if (!sized.length) continue;
     const b = [q3(x0), q3(y0), q3(x1), q3(y1)];
     if (dupOf(b)) continue;
     /* 内側の線と形の材料：外形（±3cm）に収まる線を見る。輪郭そのもの（辺に
@@ -153,7 +200,10 @@ export function detectSparseCandidates({ segs = [], dsegs = [], fixtures = [], f
       const midIn = mx > x0 + 0.004 && mx < x1 - 0.004 && my > y0 + 0.004 && my < y1 - 0.004;
       if (!onEdge && midIn) inner++;
     }
-    if (inner < 1) continue;
+    /* 帯の残りの条件：内側の線の本数（既定1。ただの四角の物は 0）と決め手の文字 */
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const band = sized.find(bd => inner >= (bd.innerMin == null ? 1 : bd.innerMin) && textNear(bd, cx, cy));
+    if (!band) continue;
     out.push({
       b, short: shortMm, long: longMm,
       arcShare: len > 0 ? Math.round(Math.min(1, shortLen / len) * 100) / 100 : 0,

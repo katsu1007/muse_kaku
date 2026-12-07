@@ -2084,7 +2084,8 @@ function stepRooms(ctx) {
         if (cad) { try {
           const ssS = symScaleFor(p.drawing);
           const scS = (ssS && ssS.factor > 0) ? ssS.factor : 1;
-          const sp = detectSparseCandidates({ segs: res.plan.segs || [], dsegs: res.plan.dsegs || [], fixtures: allFixtures, furn: p.drawing.furn || [], scale: scS });
+          /* 第2弾（2026-12-07）：エアコン・モニターは近くの文字が根拠のため res.texts を渡す */
+          const sp = detectSparseCandidates({ segs: res.plan.segs || [], dsegs: res.plan.dsegs || [], fixtures: allFixtures, furn: p.drawing.furn || [], scale: scS, texts: res.texts || [] });
           if (sp.length) p.drawing.furn = [...(p.drawing.furn || []), ...sp];
         } catch (e2) { console.warn('疎な記号の候補化に失敗', e2); } }
         /* 確認の流れの引き継ぎ（決め2=A）：器具の判断だけを、指紋（外形＋元の種類＋
