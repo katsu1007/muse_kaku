@@ -8,7 +8,7 @@ import {
   fxFingerprint, furnFingerprint, carryFixtureDecisions,
   withFxDecision, withFurnDecision, withFaceDecision,
   rejectedFxKeys, adoptedFxType, fxDecision, emptyReview,
-  pastFurnKey, matchPastVerdicts,
+  pastFurnKey, matchPastVerdicts, symPreviewLabel,
 } from '../js/review.js';
 
 const FN = { toilet: '便器', urinal: '小便器', counter: '洗面台', sink: '手洗器・流し', bath: '浴槽', kitchen: 'キッチン', other: '器具ではない' };
@@ -263,4 +263,17 @@ test('キュー：basin-kind でない器具には質問は付かない', () => 
   });
   const it = q.rows.find(r => r.type === 'item').item;
   assert.equal(it.ask, null);
+});
+
+/* ---- プレビューの表記：採用した物は「類似」にしない（2026-12-07） ---- */
+test('プレビュー表記：類似を採用したら種類の名前になる。未確定は今までどおり', () => {
+  const near = { verdict: 'near', category: '洗面器' };
+  assert.equal(symPreviewLabel(near, { d: 'adopt', t: 'counter' }, FN), '洗面台');  // 採用した種類
+  assert.equal(symPreviewLabel(near, { d: 'adopt' }, FN), '洗面器');              // 種類なしは辞書のカテゴリ
+  assert.equal(symPreviewLabel(near, null, FN), '類似');                            // 未確定は類似のまま
+  assert.equal(symPreviewLabel(near, { d: 'reject' }, FN), '類似');                // 却下はプレビュー側で「却下」と描く
+  assert.equal(symPreviewLabel({ verdict: 'hit', category: '小便器' }, null, FN), '小便器');
+  assert.equal(symPreviewLabel({ verdict: 'unknown', category: null }, null, FN), '不明');
+  assert.equal(symPreviewLabel({ verdict: 'unknown', category: null }, { d: 'adopt', t: 'toilet' }, FN), '便器');
+  assert.equal(symPreviewLabel(near, { d: 'adopt', t: 'other' }, FN), '洗面器');   // 器具ではないは種類にしない
 });

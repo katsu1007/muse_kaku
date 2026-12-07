@@ -11,6 +11,19 @@
 
 /* 3状態の表示名 */
 export const RV_LABEL = { confirmed: '確定', near: '類似', check: '要確認' };
+
+/* プレビューのシンボルの表記：採用（確定）した物は「類似」にしない。
+ * 採用した種類の名前（fixNames＝FIX_NAMES）を出し、種類が無い時は辞書のカテゴリ。
+ * 未確定の物は今までどおり（検出はカテゴリ、類似は「類似」、不明は「不明」）。
+ * 却下の物はプレビュー側で「却下」と描くので、ここの表記は使われない */
+export function symPreviewLabel(s, rec, fixNames) {
+  if (rec && rec.d === 'adopt') {
+    const t = rec.t && rec.t !== 'other' && fixNames ? fixNames[rec.t] : null;
+    return t || (s && s.category) || '';
+  }
+  if (!s) return '不明';
+  return s.verdict === 'hit' ? (s.category || '') : s.verdict === 'near' ? '類似' : '不明';
+}
 /* 状態の並び順（悪い方から）。キューと束ねの見出しで使う */
 export const RV_ORDER = { check: 0, near: 1, confirmed: 2 };
 
