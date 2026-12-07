@@ -40,7 +40,7 @@ import { openElec, elecLines } from './elec.js';
 import { groupsOf, LABOR, COLORS, areaPts, linePts, placePts, placeCounts, symText } from './place.js';
 import { open3D, applyWin3d } from './view3d.js';
 import { openRoomFin, currentFin, SLOTS } from './roomfin.js';
-import { codesOfItem, lineCodeFor } from './hinban.js';
+import { codesOfItem, itemOfCode, lineCodeFor } from './hinban.js';
 import { searchCatalog, entryOfCode, tintOfCode, normTint, catMakerName } from './hinbancat.js';
 import { openSketch } from './sketchui.js';
 import { toPlan as sketchPlan, geomOf } from './sketch.js';
@@ -1524,38 +1524,59 @@ function stepRooms(ctx) {
     box.innerHTML = rows.map((v, k) => `<span style="display:flex;gap:4px"><select class="in wMoreSel" ${k === 0 ? 'id="wMore"' : ''} data-k="${k}" style="min-height:40px;flex:1"><option value="">${k === 0 ? 'なし' : 'この層はなし'}</option>${opts.map(i => `<option value="${esc(i.id)}" ${i.id === v ? 'selected' : ''}>${esc(i.name)}（${yen(i.price)}/${esc(i.unit)}）</option>`).join('')}</select>${k > 0 ? `<button type="button" class="btn sm ghost" data-act="wMoreRowDel" data-k="${k}" aria-label="この層を消す">×</button>` : ''}</span>`).join('');
   };
   /* 壁の仕上げの品番の欄：部屋の仕上げと同じ仕組み（登録品番のボタン・自由入力・カタログ検索）。
-   * 選んだ物は state.wallSet.finCode（pick・free・tint）に持つ（描き直しても残る）。壁を入れる時に壁へ写し、
-   * 明細の行（品番は書類の規格の後ろに出る）と3Dの色分けへ流れる。仕上げを選んでいない時は欄を出さない */
+   * 選んだ物は state.wallSet.finCode（pick・free・tint・user）に持つ（描き直しても残る）。壁を入れる時に壁へ写し、
+   * 明細の行（品番は書類の規格の後ろに出る）と3Dの色分けへ流れる。仕上げを選んでいない時も欄は出す。
+   * カタログで品番を選ぶと、その品番の材料が仕上げに付く。user＝この画面で入れた品番か（仕上げを変えた時に残す目印） */
   const paintWallFinCode = () => {
     const box = body.querySelector('#wFinCodeBox'); if (!box) return;
     const finSel = $('#wFin', body);
     const it = finSel && finSel.value ? masterItems().find(i => i.id === finSel.value) : null;
-    if (!it) { box.innerHTML = ''; return; }
     const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' });
-    const cs = ls.finCode || (ls.finCode = { pick: '', free: '', tint: '' });
-    const reg = codesOfItem(it), CAT = catalogEntries();
+    const cs = ls.finCode || (ls.finCode = { pick: '', free: '', tint: '', user: false });
+    const reg = it ? codesOfItem(it) : [];
+    const CAT = catalogEntries();
     box.innerHTML = `<div style="margin-top:2px">
       ${reg.length ? `<div class="row" style="gap:4px;flex-wrap:wrap">${reg.map(c => `<button type="button" class="btn sm ${!cs.free && cs.pick === c ? 'primary' : 'ghost'}" data-wcode-pick="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
       <input class="in" data-wcode-free value="${esc(cs.free)}" placeholder="品番を入力（この壁だけ）" aria-label="品番（この壁だけ）" autocapitalize="characters" autocomplete="off" style="margin-top:4px;min-height:38px;font-size:13px">
       <div data-wswatch style="margin-top:4px;${cs.tint ? '' : 'display:none'}"><span style="display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--line);vertical-align:-2px;background:${esc(cs.tint || 'transparent')}" data-wswatch-chip></span> <span class="small muted">代表色 <span data-wswatch-code>${esc(cs.tint || '')}</span>（3Dの「仕上げで色分け」で、この色味に寄ります）</span></div>
       <input class="in" data-wcat-q placeholder="カタログで探す（品番・品名・シリーズ）" aria-label="品番カタログで探す" autocapitalize="characters" autocomplete="off" style="margin-top:4px;min-height:38px;font-size:13px">
       <div data-wcat-res style="margin-top:4px"></div>
-      <div class="small muted" style="margin-top:2px">${reg.length ? '品番はボタンで選べます。下に入力すると、この壁だけその品番になります（マスターには足しません）。' : 'この材料に品番は登録されていません。下に入力すると、この壁だけその品番になります（マスターには足しません）。'}カタログで探して選ぶこともできます。</div></div>`;
+      <div class="small muted" style="margin-top:2px">${it ? (reg.length ? '品番はボタンで選べます。下に入力すると、この壁だけその品番になります（マスターには足しません）。' : 'この材料に品番は登録されていません。下に入力すると、この壁だけその品番になります（マスターには足しません）。') + 'カタログで探して選ぶこともできます。' : '仕上げを選んでいない時は、品番だけ先に入れられます。下の「カタログで探す」で品番を選ぶと、その品番の材料が仕上げに付きます。'}</div></div>`;
     const inp = box.querySelector('[data-wcode-free]');
     inp.oninput = () => {
       cs.free = inp.value;
+      if (String(inp.value || '').trim()) cs.user = true;
       cs.tint = tintOfCode(CAT, String(cs.free || '').trim() || cs.pick);
       box.querySelectorAll('[data-wcode-pick]').forEach(b => { b.className = 'btn sm ghost'; });
       const sw = box.querySelector('[data-wswatch]');
       if (sw) { sw.style.display = cs.tint ? '' : 'none'; const chip = box.querySelector('[data-wswatch-chip]'); if (chip) chip.style.background = cs.tint || 'transparent'; const sc = box.querySelector('[data-wswatch-code]'); if (sc) sc.textContent = cs.tint; }
     };
-    box.querySelectorAll('[data-wcode-pick]').forEach(b => { b.onclick = () => { cs.pick = b.dataset.wcodePick; cs.free = ''; cs.tint = tintOfCode(CAT, cs.pick); paintWallFinCode(); }; });
+    box.querySelectorAll('[data-wcode-pick]').forEach(b => { b.onclick = () => { cs.pick = b.dataset.wcodePick; cs.free = ''; cs.tint = tintOfCode(CAT, cs.pick); cs.user = true; paintWallFinCode(); }; });
     /* カタログ検索：打つたびに結果の所だけ描き直す（入力欄はそのまま） */
     const cq = box.querySelector('[data-wcat-q]'), cres = box.querySelector('[data-wcat-res]');
     cq.oninput = () => {
       const hits = searchCatalog(CAT, cq.value, 12);
       cres.innerHTML = hits.length ? `<div style="display:grid;gap:4px">${hits.map(e => `<button type="button" class="btn sm ghost" data-wcat-pick="${esc(e.code)}" style="text-align:left;min-height:38px">${e.tint ? `<span style="display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:-1px;background:${esc(e.tint)}"></span> ` : ''}<b>${esc(e.code)}</b> <span class="small">${esc(catMakerName(e.mk))} ${esc(e.series)}${e.name ? ' ' + esc(e.name) : ''}${e.price ? ' ・ ' + esc(e.price) : ''}</span></button>`).join('')}</div>` : (cq.value.trim() ? '<div class="small muted">カタログに見つかりませんでした</div>' : '');
-      cres.querySelectorAll('[data-wcat-pick]').forEach(b => { b.onclick = () => { const e = entryOfCode(CAT, b.dataset.wcatPick); if (!e) return; cs.pick = e.code; cs.free = ''; cs.tint = e.tint; paintWallFinCode(); toast(`品番 ${e.code} を選びました`); }; });
+      cres.querySelectorAll('[data-wcat-pick]').forEach(b => { b.onclick = () => {
+        const e = entryOfCode(CAT, b.dataset.wcatPick); if (!e) return;
+        /* カタログで品番を選んだら、その品番の材料が仕上げに付く（品番の登録がある材料を探す）。
+         * 材料が決められない品番は、この壁の自由入力として残し、捨てない */
+        const cands = masterItems().filter(i => i.cat === 'wall' || i.cat === 'paint');
+        const found = itemOfCode(cands, e.code);
+        cs.pick = ''; cs.free = ''; cs.tint = e.tint; cs.user = true;
+        if (found) {
+          if (finSel) finSel.value = found.id;
+          ls.fin = found.id;
+          cs.pick = e.code;
+          paintWallFinCode();
+          toast(`品番 ${e.code} を選びました（${found.name}）`);
+        } else {
+          const any = itemOfCode(masterItems(), e.code);
+          cs.free = e.code;
+          paintWallFinCode();
+          toast(any ? `品番 ${e.code} は「${any.name}」の品番です。この枠には付けられないので、品番だけ入れました` : `品番 ${e.code} を入れました。仕上げの材料が決められないので、材料を選んでください`);
+        }
+      }; });
     };
   };
   const paintSel = () => {
@@ -2264,13 +2285,19 @@ function stepRooms(ctx) {
     if (e.target.id === 'lPitch') { lset.pitch = Math.max(0.9, Math.min(6, Number(e.target.value) || 2)); return; }
     if (e.target.id === 'lItem') { lset.item = e.target.value; lset.lm = DEF_LM[lset.item] || 800; const i = $('#lLm', body); if (i) i.value = lset.lm; return; }
     /* 壁を入れる時の欄：変えた物を state.wallSet にすぐ覚える（線をタップし直して欄が描き直されても、選んだ物が残るように）。
-     * 仕上げを変えた時は品番の選び直し（登録品番があれば先頭を初期値に）にして、品番の欄だけ描き直す */
+     * 仕上げを変えた時は品番の選び直し（登録品番があれば先頭を初期値に）にして、品番の欄だけ描き直す。
+     * ただし品番を先に入れていた時は、その品番を残す（材料の登録にあればその品番、無ければ自由入力） */
     if (e.target.id === 'wItem' || e.target.id === 'wBase') { const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' }); ls[e.target.id === 'wItem' ? 'demo' : 'base'] = e.target.value; return; }
     if (e.target.id === 'wFin') {
       const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' });
       ls.fin = e.target.value;
       const it = ls.fin ? masterItems().find(i => i.id === ls.fin) : null, reg = it ? codesOfItem(it) : [];
-      ls.finCode = { pick: reg[0] || '', free: '', tint: tintOfCode(catalogEntries(), reg[0] || '') };
+      const prev = ls.finCode;
+      const prevCode = prev ? (String(prev.free || '').trim() || prev.pick || '') : '';
+      let pick = '', free = '', user = false;
+      if (prev && prev.user && prevCode) { if (reg.includes(prevCode)) pick = prevCode; else free = prevCode; user = true; }
+      else pick = reg[0] || '';
+      ls.finCode = { pick, free, tint: tintOfCode(catalogEntries(), free || pick), user };
       paintWallFinCode(); return;
     }
     if (e.target.classList && e.target.classList.contains('wMoreSel')) { const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' }); ls.more = ls.more && ls.more.length ? [...ls.more] : ['']; ls.more[+e.target.dataset.k || 0] = e.target.value; return; }
@@ -2604,7 +2631,7 @@ function stepRooms(ctx) {
         const finCode = fcs ? (String(fcs.free || '').trim() || fcs.pick || '') : '';
         const finTint = finCode ? (normTint(fcs.tint) || tintOfCode(catalogEntries(), finCode)) : '';
         if (!itemId && !baseId && !finId) { toast('解体・下地・仕上げのどれかを選んでください', { bad: true }); return; }
-        state.wallSet = { demo: itemId, base: baseId, fin: finId, more, finCode: fcs ? { ...fcs } : { pick: '', free: '', tint: '' } };
+        state.wallSet = { demo: itemId, base: baseId, fin: finId, more, finCode: fcs ? { ...fcs, user: false } : { pick: '', free: '', tint: '', user: false } };
         p.drawing.walls = p.drawing.walls || [];
         p.drawing.walls.push({ id: uid('w'), ...(segs ? { segs } : { pts }), len: r3(len), h, open, itemId, baseId, finId, name, room, more, ...(finCode ? { finCode } : {}), ...(finTint ? { finTint } : {}) });
         wsel.clear(); wpts.length = 0; syncDemoLines(p); touch(p); paintSel();

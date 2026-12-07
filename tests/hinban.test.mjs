@@ -2,7 +2,7 @@
  * 大事なのは「品番を写してよいのは仕上げ材だけ」「行の品番がマスターより優先」「無い時は ''（＝品番未設定）」。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CODE_CATS, normCodes, codesOfItem, codeOfItem, lineCodeFor, lineCodeIs, finCode } from '../js/hinban.js';
+import { CODE_CATS, normCodes, codesOfItem, codeOfItem, itemOfCode, lineCodeFor, lineCodeIs, finCode } from '../js/hinban.js';
 
 test('マスター項目の品番：前後の空白を取り、無ければ空', () => {
   assert.equal(codeOfItem({ code: ' SP-2801 ' }), 'SP-2801');
@@ -10,6 +10,25 @@ test('マスター項目の品番：前後の空白を取り、無ければ空',
   assert.equal(codeOfItem({}), '');
   assert.equal(codeOfItem(null), '');
   assert.equal(codeOfItem(undefined), '');
+});
+
+test('品番から材料を探す：登録のある材料を返す、無ければ null', () => {
+  const items = [
+    { id: 'a', codes: ['SP-2801', 'SP-2802'] },
+    { id: 'b', code: 'RE55001' },
+    { id: 'c' }
+  ];
+  assert.equal(itemOfCode(items, 'SP-2801').id, 'a');
+  assert.equal(itemOfCode(items, 'sp2801').id, 'a'); // ハイフン・大文字小文字をそろえる
+  assert.equal(itemOfCode(items, 'SP 2801').id, 'a'); // 空白も取る
+  assert.equal(itemOfCode(items, 'RE55001').id, 'b');
+  assert.equal(itemOfCode(items, 'RE-55001').id, 'b');
+  assert.equal(itemOfCode(items, 'ZZ9999'), null);
+  assert.equal(itemOfCode(items, ''), null);
+  assert.equal(itemOfCode(items, '   '), null);
+  assert.equal(itemOfCode([], 'SP-2801'), null);
+  assert.equal(itemOfCode(null, 'SP-2801'), null);
+  assert.equal(itemOfCode(undefined, 'SP-2801'), null);
 });
 
 test('行に写してよい品番：材料で仕上げの区分（床・壁・天井・巾木）だけ', () => {

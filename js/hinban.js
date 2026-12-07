@@ -5,6 +5,7 @@
  * 品番は1品目に複数持てる（同じ材料でも色・柄で品番が違うため）。保存の形は、文字列
  * （1つだけの時の昔の形）でも配列でもよく、読む時に normCodes で配列にそろえる。
  * 昔のデータ（codeOverrides の文字列・品目の code）は、そのまま1件の品番として読める。 */
+import { catKey } from './hinbancat.js';
 
 /* 品番・色の欄を出せる材料の区分（calc.js の hasCode と同じ決まり：仕上げ材だけ） */
 export const CODE_CATS = ['floor', 'wall', 'ceil', 'trim'];
@@ -27,6 +28,15 @@ export const codesOfItem = it => {
 
 /* マスター項目の代表の品番（先頭。無ければ ''） */
 export const codeOfItem = it => codesOfItem(it)[0] || '';
+
+/* 品番からマスター項目を探す：候補の材料の中で、その品番を登録している物を返す（無ければ null）。
+ * 照合はハイフン・空白・全角半角・大文字小文字をそろえて行う（「SP-2801」でも「SP2801」でも当たる）。
+ * 品番の登録は利用者が単価マスターの画面で入れた物（codeOverrides）か、品目その物の code/codes */
+export const itemOfCode = (items, code) => {
+  const k = catKey(code);
+  if (!k) return null;
+  return (items || []).find(it => codesOfItem(it).some(c => catKey(c) === k)) || null;
+};
 
 /* 明細の行に写してよい品番：材料で、品番の欄を出せる区分の品目だけ。それ以外は ''（写さない）。
  * chosen が渡されたら「仕上げを選ぶ場で選んだ品番」を使う（'' は「品番なし」を選んだ意味）。

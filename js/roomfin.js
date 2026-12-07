@@ -3,7 +3,7 @@
  * 同じ品目の行が既にあればその行の部屋にこの部屋を足す（行を増やさない）。違う品目に変えた時は、前の行からこの部屋を外す。 */
 import { masterItems, catalogEntries } from './app.js';
 import { uid } from './store.js';
-import { lineCodeFor, lineCodeIs, codesOfItem, CODE_CATS } from './hinban.js';
+import { lineCodeFor, lineCodeIs, codesOfItem, itemOfCode, CODE_CATS } from './hinban.js';
 import { searchCatalog, entryOfCode, tintOfCode, normTint, catMakerName } from './hinbancat.js';
 import { modal, esc, yen, toast } from './ui.js';
 import { loadPreset, savePreset, clearPreset, presetFinFor, mergeInitial, isEmptyFin } from './finpreset.js';
@@ -85,7 +85,7 @@ export function openRoomFin(p, rooms, { title, onDone, usePreset } = {}) {
   const opts = s => slotOpts(M, s);
   const row = s => {
     const lab = `<label class="f">${s.role || '品目'}<select class="in" data-slot="${s.k}"><option value="">${/解体/.test(s.role) ? '解体しない' : 'なし'}</option>${opts(s).map(i => `<option value="${esc(i.id)}" ${first[s.k] === i.id ? 'selected' : ''}>${esc(i.name)}${i.spec ? ' ' + esc(i.spec) : ''}（${yen(i.price)}/${esc(i.unit)}）</option>`).join('')}</select></label>`;
-    /* 仕上げの枠には品番の選択も出す（材料を選ぶと下に出る） */
+    /* 仕上げの枠には品番の選択も出す（材料を選んでいなくても出る。カタログで品番を選ぶと、その品番の材料が仕上げに付く） */
     const hint = s.k === 'fB' ? `<div class="small muted" data-manual-hint="fB" style="display:none">数量は③工事で手で入れます（m³・本は面積から自動では出ません）</div>` : '';
     return codeSlot(s) ? `<div>${lab}<div data-codebox="${s.k}"></div></div>` : lab + hint;
   };
@@ -102,7 +102,8 @@ export function openRoomFin(p, rooms, { title, onDone, usePreset } = {}) {
   });
   const get = () => { const o = {}; m.el.querySelectorAll('[data-slot]').forEach(e => { o[e.dataset.slot] = e.value; }); return o; };
   /* 品番の選択（枠ごと）：pick＝登録品番・カタログから選んだ物、free＝この部屋だけの入力（入力があれば優先）。
-   * tint＝選んだ品番の代表色（カタログにある時だけ。3Dでその色味に寄せるために使う） */
+   * tint＝選んだ品番の代表色（カタログにある時だけ。3Dでその色味に寄せるために使う）。
+   * user＝この画面で入れた品番か（材料を変えた時に残す目印。最初から入っていた品番・登録品番の先頭は user ではない） */
   const CAT = catalogEntries();
   const curCodes = currentFinCodes(p, rooms[0]);
   const codeSel = {};
@@ -110,41 +111,66 @@ export function openRoomFin(p, rooms, { title, onDone, usePreset } = {}) {
     const box = m.el.querySelector(`[data-codebox="${k}"]`); if (!box) return;
     const sel = m.el.querySelector(`[data-slot="${k}"]`);
     const it = sel ? M.find(i => i.id === sel.value) : null;
-    if (!it) { box.innerHTML = ''; return; }
-    const reg = codesOfItem(it), cs = codeSel[k] || { pick: '', free: '', tint: '' };
+    const reg = it ? codesOfItem(it) : [];
+    const cs = codeSel[k] || (codeSel[k] = { pick: '', free: '', tint: '', user: false });
     box.innerHTML = `<div style="margin-top:2px">
       ${reg.length ? `<div class="row" style="gap:4px;flex-wrap:wrap">${reg.map(c => `<button type="button" class="btn sm ${!cs.free && cs.pick === c ? 'primary' : 'ghost'}" data-code-pick="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
       <input class="in" data-code-free value="${esc(cs.free)}" placeholder="品番を入力（この部屋だけ）" aria-label="品番（この部屋だけ）" autocapitalize="characters" autocomplete="off" style="margin-top:4px;min-height:38px;font-size:13px">
       <div data-swatch style="margin-top:4px;${cs.tint ? '' : 'display:none'}"><span style="display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--line);vertical-align:-2px;background:${esc(cs.tint || 'transparent')}" data-swatch-chip></span> <span class="small muted">代表色 <span data-swatch-code>${esc(cs.tint || '')}</span>（3Dの「仕上げで色分け」で、この色味に寄ります）</span></div>
       <input class="in" data-cat-q placeholder="カタログで探す（品番・品名・シリーズ）" aria-label="品番カタログで探す" autocapitalize="characters" autocomplete="off" style="margin-top:4px;min-height:38px;font-size:13px">
       <div data-cat-res style="margin-top:4px"></div>
-      <div class="small muted" style="margin-top:2px">${reg.length ? '品番はボタンで選べます。下に入力すると、この部屋だけその品番になります（マスターには足しません）。' : 'この材料に品番は登録されていません。下に入力すると、この部屋だけその品番になります（マスターには足しません）。'}カタログで探して選ぶこともできます。</div></div>`;
+      <div class="small muted" style="margin-top:2px">${it ? (reg.length ? '品番はボタンで選べます。下に入力すると、この部屋だけその品番になります（マスターには足しません）。' : 'この材料に品番は登録されていません。下に入力すると、この部屋だけその品番になります（マスターには足しません）。') + 'カタログで探して選ぶこともできます。' : '材料を選んでいない時は、品番だけ先に入れられます。下の「カタログで探す」で品番を選ぶと、その品番の材料が仕上げに付きます。'}</div></div>`;
     const inp = box.querySelector('[data-code-free]');
     inp.oninput = () => {
       cs.free = inp.value;
+      if (String(inp.value || '').trim()) cs.user = true;
       cs.tint = tintOfCode(CAT, String(cs.free || '').trim() || cs.pick);
       box.querySelectorAll('[data-code-pick]').forEach(b => { b.className = 'btn sm ghost'; });
       const sw = box.querySelector('[data-swatch]');
       if (sw) { sw.style.display = cs.tint ? '' : 'none'; const chip = box.querySelector('[data-swatch-chip]'); if (chip) chip.style.background = cs.tint || 'transparent'; const sc = box.querySelector('[data-swatch-code]'); if (sc) sc.textContent = cs.tint; }
     };
-    box.querySelectorAll('[data-code-pick]').forEach(b => { b.onclick = () => { cs.pick = b.dataset.codePick; cs.free = ''; cs.tint = tintOfCode(CAT, cs.pick); paintCode(k); }; });
+    box.querySelectorAll('[data-code-pick]').forEach(b => { b.onclick = () => { cs.pick = b.dataset.codePick; cs.free = ''; cs.tint = tintOfCode(CAT, cs.pick); cs.user = true; paintCode(k); }; });
     /* カタログ検索：打つたびに結果の所だけ描き直す（入力欄はそのまま） */
     const cq = box.querySelector('[data-cat-q]'), cres = box.querySelector('[data-cat-res]');
     cq.oninput = () => {
       const hits = searchCatalog(CAT, cq.value, 12);
       cres.innerHTML = hits.length ? `<div style="display:grid;gap:4px">${hits.map(e => `<button type="button" class="btn sm ghost" data-cat-pick="${esc(e.code)}" style="text-align:left;min-height:38px">${e.tint ? `<span style="display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:-1px;background:${esc(e.tint)}"></span> ` : ''}<b>${esc(e.code)}</b> <span class="small">${esc(catMakerName(e.mk))} ${esc(e.series)}${e.name ? ' ' + esc(e.name) : ''}${e.price ? ' ・ ' + esc(e.price) : ''}</span></button>`).join('')}</div>` : (cq.value.trim() ? '<div class="small muted">カタログに見つかりませんでした</div>' : '');
-      cres.querySelectorAll('[data-cat-pick]').forEach(b => { b.onclick = () => { const e = entryOfCode(CAT, b.dataset.catPick); if (!e) return; cs.pick = e.code; cs.free = ''; cs.tint = e.tint; paintCode(k); toast(`品番 ${e.code} を選びました`); }; });
+      cres.querySelectorAll('[data-cat-pick]').forEach(b => { b.onclick = () => {
+        const e = entryOfCode(CAT, b.dataset.catPick); if (!e) return;
+        /* カタログで品番を選んだら、その品番の材料が仕上げに付く（品番の登録がある材料を探す）。
+         * 材料が決められない品番は、その枠の自由入力として残し、捨てない */
+        const slot = SLOTS.find(s => s.k === k);
+        const found = slot ? itemOfCode(opts(slot), e.code) : null;
+        cs.pick = ''; cs.free = ''; cs.tint = e.tint; cs.user = true;
+        if (found) {
+          const selEl = m.el.querySelector(`[data-slot="${k}"]`);
+          if (selEl) selEl.value = found.id;
+          cs.pick = e.code;
+          paintCode(k);
+          toast(`品番 ${e.code} を選びました（${found.name}）`);
+        } else {
+          const any = itemOfCode(M, e.code);
+          cs.free = e.code;
+          paintCode(k);
+          toast(any ? `品番 ${e.code} は「${any.name}」の品番です。この枠には付けられないので、品番だけ入れました` : `品番 ${e.code} を入れました。材料が決められないので、材料を選んでください`);
+        }
+      }; });
     };
   };
-  const setCodeSel = (k, codeStr) => {
+  /* 品番の選び直し（材料を変えた時など）。keepUser の時だけ、この画面で入れた品番を残す
+   * （カタログで品番を先に入れてから材料を変えた時に、品番を捨てないため） */
+  const setCodeSel = (k, codeStr, keepUser) => {
     const sel = m.el.querySelector(`[data-slot="${k}"]`);
     const it = sel ? M.find(i => i.id === sel.value) : null;
     const reg = it ? codesOfItem(it) : [];
-    let pick = '', free = '';
+    let pick = '', free = '', user = false;
     const c = String(codeStr || '').trim();
+    const prev = codeSel[k];
+    const prevCode = prev ? (String(prev.free || '').trim() || prev.pick || '') : '';
     if (c) { if (reg.includes(c)) pick = c; else free = c; }
+    else if (keepUser && prev && prev.user && prevCode) { if (reg.includes(prevCode)) pick = prevCode; else free = prevCode; user = true; }
     else if (reg.length) pick = reg[0];
-    codeSel[k] = { pick, free, tint: tintOfCode(CAT, free || pick) };
+    codeSel[k] = { pick, free, tint: tintOfCode(CAT, free || pick), user };
     paintCode(k);
   };
   const refreshCodes = fromLast => { SLOTS.filter(codeSlot).forEach(s => { const sel = m.el.querySelector(`[data-slot="${s.k}"]`); setCodeSel(s.k, fromLast && lastCodes ? (lastCodes[s.k] || '') : (sel && sel.value === first[s.k] ? curCodes[s.k] : '')); }); };
@@ -152,7 +178,7 @@ export function openRoomFin(p, rooms, { title, onDone, usePreset } = {}) {
   const paintManualHint = () => { const h = m.el.querySelector('[data-manual-hint="fB"]'); if (!h) return; const sel = m.el.querySelector('[data-slot="fB"]'); const it = sel ? M.find(i => i.id === sel.value) : null; h.style.display = it && it.measure === 'manual' ? '' : 'none'; };
   SLOTS.filter(codeSlot).forEach(s => setCodeSel(s.k, curCodes[s.k]));
   paintManualHint();
-  m.el.querySelectorAll('[data-slot]').forEach(sel => sel.addEventListener('change', () => { const k = sel.dataset.slot; if (m.el.querySelector(`[data-codebox="${k}"]`)) setCodeSel(k, sel.value === first[k] ? curCodes[k] : ''); if (k === 'fB') paintManualHint(); }));
+  m.el.querySelectorAll('[data-slot]').forEach(sel => sel.addEventListener('change', () => { const k = sel.dataset.slot; if (m.el.querySelector(`[data-codebox="${k}"]`)) setCodeSel(k, sel.value === first[k] ? curCodes[k] : '', true); if (k === 'fB') paintManualHint(); }));
   const getCodes = () => { const o = {}; SLOTS.filter(codeSlot).forEach(s => { const cs = codeSel[s.k]; o[s.k] = cs ? (String(cs.free || '').trim() || cs.pick || '') : ''; }); return o; };
   /* 枠ごとの代表色（選んだ品番にカタログの代表色があれば、それを3Dへ渡す） */
   const getCodeTints = () => { const o = {}; SLOTS.filter(codeSlot).forEach(s => { const cs = codeSel[s.k]; const code = cs ? (String(cs.free || '').trim() || cs.pick || '') : ''; o[s.k] = cs ? (normTint(cs.tint) || tintOfCode(CAT, code)) : ''; }); return o; };
