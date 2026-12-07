@@ -10,6 +10,13 @@ const CELL = 0.05;   /* 空間グリッドの一辺（m） */
 const SHORT_SEG = 0.08; /* これより短い線は「曲線の近似」と見る長さ（m）。円弧はエンジンが短い線の連なりで渡してくる */
 
 const q3 = v => Math.round(v * 1000) / 1000;
+const segLen = s => Math.hypot(s[2] - s[0], s[3] - s[1]);
+const SPLIT_LEN = 1.0; /* これ以上の長さの線を外して分け直す時の境目（m）。机・椅子が長い線で壁や他の家具と
+ * つながって1つの塊になった時、その長い線を外すと元の形が分かれる（kaku_generation の split と同じ考え）。
+ * ただし外した後で有効なかたまりが1つもできなければ、元の塊をそのまま使う。
+ * 分け直しは400本超の塊だけにする（2026-12-07測定：小さい塊にも掛けると、
+ * ベンチ机の自分の長い辺（6.05mなど）が外れて机が消える。向き付き外形も同日測定で
+ * 回転椅子を洗面器・流しに化けさせたため入れていない。記録 work/chairfix/CHAIR_DESK_FIX_2026-12-07.md）。 */
 
 /* かたまりの線のうち、ドアの部品（開く円弧の上・吊り元から半径方向に出る扉の板）に乗る長さの割合
  * （kaku_generation からの取り込み・2026-12-02） */
@@ -68,8 +75,51 @@ export function detectFurniture(segs, fixtures = [], doors = []) {
   const pairOf = new Map(); /* seg -> [つながった端点数, 端点総数] */
   ends.forEach(e => { const a = pairOf.get(e.seg) || [0, 0]; a[1]++; if (e.pair) a[0]++; pairOf.set(e.seg, a); });
 
+  /* 1m 以上の線を外して分け直す（split）。机・椅子が壁・テーブルなどの長い線で
+   * 他の物とつながって1つの大きな塊になった時、その長い線を外すと元の形が分かれる。
+   * 外した後の線を同じ端点の近さでつなぎ直し、3〜400本のかたまりだけを返す。
+   * 有効なかたまりが1つもできなければ null（呼び出し元は元の塊を使う）。 */
+  const splitComp = (idxs) => {
+    const rest = idxs.filter(i => segLen(S[i]) < SPLIT_LEN);
+    if (rest.length < 3) return null;
+    const par2 = new Map(rest.map(i => [i, i]));
+    const find2 = a => { while (par2.get(a) !== a) { par2.set(a, par2.get(par2.get(a))); a = par2.get(a); } return a; };
+    const grid2 = new Map();
+    const cell2 = (x, y) => Math.floor(x / CELL) + ':' + Math.floor(y / CELL);
+    for (const i of rest) {
+      const s = S[i];
+      for (const [x, y] of [[s[0], s[1]], [s[2], s[3]]]) {
+        const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+        for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+          const arr = grid2.get(gx + ':' + gy); if (!arr) continue;
+          for (const o of arr) {
+            const dx = o.x - x, dy = o.y - y;
+            if (dx * dx + dy * dy <= TOL * TOL) { const a = find2(i), b = find2(o.seg); if (a !== b) par2.set(a, b); }
+          }
+        }
+        const k = cell2(x, y);
+        (grid2.get(k) || grid2.set(k, []).get(k)).push({ x, y, seg: i });
+      }
+    }
+    const m2 = new Map();
+    for (const i of rest) { const r = find2(i); (m2.get(r) || m2.set(r, []).get(r)).push(i); }
+    const parts = [...m2.values()].filter(a => a.length >= 3 && a.length <= 400);
+    return parts.length ? parts : null;
+  };
+
   const cands = [], doorCands = [];
   for (const idxs of comp.values()) {
+    if (idxs.length < 3) continue;
+    /* 400本超の塊だけ、長い線を外して分け直す。元の塊はキャップで落ちるので、
+     * 分けた結果が無駄になることはない（小さい塊に掛けると机の自分の長い辺が
+     * 外れて机が消える。2026-12-07測定）。分け直しても何もできなければ従来どおり落とす。 */
+    let parts = null;
+    if (idxs.length > 400 && idxs.some(i => segLen(S[i]) >= SPLIT_LEN)) parts = splitComp(idxs);
+    const use = (parts && parts.length) ? parts : (idxs.length <= 400 ? [idxs] : []);
+    /* 分け直しで出た候補には split の印を付ける。元の塊の一部でしかないため、
+     * 衛生器具の確定には使わない（symdict の classifyCluster が類似に落とす）。 */
+    const fromSplit = !!(parts && parts.length);
+    for (const idxs of use) {
     if (idxs.length < 3 || idxs.length > 400) continue;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, len = 0, shortLen = 0, paired = 0, endTotal = 0;
     const segLens = [];
@@ -142,10 +192,12 @@ export function detectFurniture(segs, fixtures = [], doors = []) {
       pairRatio: Math.round(pairRatio * 100) / 100,
       dividers: 0, inner: 0, cross: false, n: idxs.length, members: new Set(idxs),
       cornerArc: len > 0 ? Math.round((cornerLen / len) * 1000) / 1000 : 0,
-      medRel: long > 0 ? Math.round((medLen / long) * 1000) / 1000 : 0
+      medRel: long > 0 ? Math.round((medLen / long) * 1000) / 1000 : 0,
+      ...(fromSplit ? { split: true } : {})
     });
-    if (cands.length >= 800) break;
     if (doorSide && doorCands.length >= 200) doorCands.pop();
+    } /* 分け直したかたまり・元の塊の処理ここまで */
+    if (cands.length >= 800) break;
   }
 
   /* 排水口の印（kaku_generation からの取り込み・2026-12-02）：中心から 1.5〜6cm の輪に乗る微小線（長さ 1.5cm 未満）の
@@ -219,7 +271,7 @@ export function detectFurniture(segs, fixtures = [], doors = []) {
   }
   /* 円だけの形（通り芯の丸印・丸い記号）は、内側に自分の線が無い・中心に十字がある場合は家具と見ない */
   return cands.filter(c => !(c.arcShare >= 0.85 && c.inner === 0) && !(c.cross && c.arcShare >= 0.6)).slice(0, 500)
-    .map(c => ({ b: c.b, short: c.short, long: c.long, arcShare: c.arcShare, closed: c.closed, dividers: c.dividers, n: c.n, coreTiny: c.coreTiny || 0, cornerArc: c.cornerArc || 0, medRel: c.medRel || 0 }));
+    .map(c => ({ b: c.b, short: c.short, long: c.long, arcShare: c.arcShare, closed: c.closed, dividers: c.dividers, n: c.n, coreTiny: c.coreTiny || 0, cornerArc: c.cornerArc || 0, medRel: c.medRel || 0, ...(c.split ? { split: true } : {}) }));
   };
 
   /* ドアのそばの物は後ろに door の印を付けて足す。排水口の印（drain）もここで付ける */

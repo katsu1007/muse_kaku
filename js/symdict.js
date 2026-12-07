@@ -4797,6 +4797,9 @@ function classifyClusterCore(f, userDict = [], ctx = null, scale = 1, guard = fa
   if (f.sparse && SPARSE_CATS[f.sparse]) {
     return { verdict: "near", category: SPARSE_CATS[f.sparse], score: 0, short, long, second: null, secondScore: 0, chairScore: 0, capped: true, sparse: f.sparse };
   }
+  /* 家具経路では innerClosed は渡さない（2026-12-07測定で見送り）。渡すと needs_features で
+   * dormant だった洗面器・小便器のパターンが発火し、日本モウルドで洗面器 hit 0→14件・
+   * 江南で小便器 near 6→34件に増えた。内形の証拠は器具経路（fixshape）だけが持つ。 */
   const r = classifySymbol({ short, long, arcShare: f.arcShare != null ? f.arcShare : null, closed: f.closed != null ? f.closed : null, innerClosed: null, dividers: f.dividers != null ? f.dividers : null, medRel: f.medRel != null ? f.medRel : null, n: f.n != null ? f.n : null }, sc);
   /* 水栓の証拠分岐：素の1位が小便器の時だけ、水栓の形の証拠で洗面器に決着させる */
   if (r.category === '小便器' && r.result !== '不明') {
@@ -4907,6 +4910,13 @@ export function classifyCluster(f, userDict = [], ctx = null, scale = 1, guard =
       const L = ctx.labels[0];
       return { ...r, verdict: 'near', labelConflict: { text: L.t, cats: L.cats, din: L.din } };
     }
+  }
+  /* 分け直しの破片（sw.90）：元の塊の一部でしかないため、衛生器具の確定は類似に落とす。
+   * 大天の壁のすき間（570×710・3本）・休憩 corner（400×460）・江南の机の角（615×1435）が
+   * 洗面器と確定していた（2026-12-07・実線で確認）。椅子・机・ソファの確定はそのまま
+   * （破片でも形が丸ごと残っている物は拾う）。人の判断（要確認）で決める。 */
+  if (r.verdict === 'hit' && f && f.split && SAN_CATS.has(r.category)) {
+    return { ...r, verdict: 'near', splitFrag: true };
   }
   return r;
 }

@@ -181,3 +181,71 @@ test('排水口の印：ただの四角には drain は付かない', () => {
   const out = detectFurniture(rect(0, 0, 0.47, 0.504), [], []);
   assert.ok(out.every(c => c.drain === undefined));
 });
+
+/* ---- sw.90：長い線でつながった塊の分け直し（split。400本超の塊だけ） ---- */
+const rot45 = (segs, cx, cy) => {
+  const c = Math.SQRT1_2, s = Math.SQRT1_2;
+  return segs.map(([x1, y1, x2, y2]) => {
+    const r = (x, y) => { const dx = x - cx, dy = y - cy; return [cx + dx * c - dy * s, cy + dx * s + dy * c]; };
+    const [ax, ay] = r(x1, y1), [bx, by] = r(x2, y2);
+    return [ax, ay, bx, by];
+  });
+};
+
+test('split：400本超の塊も長い線を外して分け直す（会議室の中央2脚・601本の合体）', () => {
+  /* 1脚250本の短い線で描いた円形の椅子2脚＋1.2mの継ぎ目線＝501本の塊。
+   * 継ぎ目線の両端は両方の椅子の輪郭の頂点と座標一致する（実図面の A と同じ形）。
+   * 分け直しは400本超の塊だけにする（小さい塊に掛けると机の自分の長い辺が外れる）。 */
+  const circ = (cx, cy, r, n) => {
+    const s = [];
+    let px = cx + r, py = cy;
+    for (let k = 1; k <= n; k++) {
+      const a = Math.PI * 2 * k / n, nx = cx + r * Math.cos(a), ny = cy + r * Math.sin(a);
+      s.push([px, py, nx, ny]); px = nx; py = ny;
+    }
+    return s;
+  };
+  const segs = [...circ(0, 0, 0.25, 250), ...circ(1.7, 0, 0.25, 250), [0.25, 0, 1.45, 0]];
+  const out = detectFurniture(segs, [], []);
+  assert.equal(out.length, 2);
+  assert.ok(out.every(c => c.n <= 400));
+  /* 分け直しで出た候補には split の印が付く */
+  assert.ok(out.every(c => c.split === true));
+  /* 普通の候補には印は付かない */
+  const plain = detectFurniture(chairLines(0, 0), [], []);
+  assert.equal(plain.length, 1);
+  assert.equal(plain[0].split, undefined);
+});
+
+test('split：長い線だけの机は分け直さない（元の机が残る）', () => {
+  const segs = [...rect(0, 0, 1.2, 0.7), ...line(0.1, 0.35, 1.1, 0.35)];
+  const v = verdicts(segs);
+  assert.equal(v.length, 1);
+  assert.equal(v[0].r.category, '机・デスク');
+});
+
+/* 向き付き外形は 2026-12-07 の測定で見送り：向き付きの寸法に直すと回転した椅子が
+ * 洗面器（449×601・0.989）・流し（820×857・0.992）に化け、机の破片が収納に化けた。
+ * 辞書側で内側の閉形（innerClosed）を渡せるようになってから再検討する。
+ * 記録 work/chairfix/CHAIR_DESK_FIX_2026-12-07.md。rot45 は将来の測定用に残す。 */
+
+/* innerClosed を家具経路に渡す案は 2026-12-07 の測定で見送り：渡すと needs_features の
+ * 洗面器・小便器パターンが発火し、日本モウルドで洗面器 hit 0→14件・江南で小便器 near
+ * 6→34件に増えた。内形の証拠は器具経路だけが持つ。記録 work/chairfix/CHAIR_DESK_FIX_2026-12-07.md。
+ * 代わりに、分け直しで出た候補は split の印を付け、衛生器具の確定は類似に落とす（下の symdict 側）。 */
+test('split：分け直しの破片の衛生器具の確定は類似に落とす（大天 400×460 の実測値）', () => {
+  /* 大天の休憩 corner で洗面器 hit 0.922 になった物の特徴そのまま */
+  const cand = { b: [0, 0, 0.4, 0.46], short: 400, long: 460, arcShare: 0.16, closed: true, dividers: 4, n: 49, coreTiny: 0, cornerArc: 0.14, medRel: 0.013 };
+  const base = classifyCluster(cand, [], null, 1, false);
+  assert.equal(base.category, '洗面器');
+  assert.equal(base.verdict, 'hit');
+  const split = classifyCluster({ ...cand, split: true }, [], null, 1, false);
+  assert.equal(split.category, '洗面器');
+  assert.equal(split.verdict, 'near');
+  assert.equal(split.splitFrag, true);
+  /* 衛生以外はそのまま（椅子は確定のまま） */
+  const chair = verdicts(chairLines(0, 0))[0];
+  const chairSplit = classifyCluster({ ...chair.c, split: true }, [], null, 1, false);
+  assert.equal(chairSplit.category, '椅子');
+  assert.equal(chairSplit.verdict, 'hit');
+});
