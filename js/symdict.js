@@ -181,7 +181,7 @@ export const SYM_DICT = [
     "size_range_mm": {
      "short": [
       375,
-      415
+      435
      ],
      "long": [
       640,
@@ -202,7 +202,7 @@ export const SYM_DICT = [
      "divider_min": null,
      "straight_back": null
     },
-    "notes": "メーカーCAD平面の集計実測（2026-12-01、JWW一括資料の主流31件・本体輪郭のみ）に基づく一般化。便座・鉢の輪郭は描かれるが内側閉形にならない記号系統。短辺375〜410・長辺640〜820",
+    "notes": "メーカーCAD平面の集計実測（2026-12-01、JWW一括資料の主流31件・本体輪郭のみ）に基づく一般化。便座・鉢の輪郭は描かれるが内側閉形にならない記号系統。短辺375〜410・長辺640〜820。2026-12-07：短辺上限 415→435（TOTO・INAX実測 788件中、短辺416〜435の7件がはみ出していた。既存47パターンと衝突なし）",
     "needs_features": [
      "innerClosed"
     ]
@@ -607,6 +607,7 @@ export const SYM_DICT = [
      "n_entities": 30
     }
    },
+
    {
     "origin": "measured",
     "label": "nasji-sink-comp-3（nasji実測）",
@@ -854,7 +855,7 @@ export const SYM_DICT = [
     "size_range_mm": {
      "short": [
       450,
-      850
+      1000
      ],
      "long": [
       900,
@@ -875,7 +876,71 @@ export const SYM_DICT = [
      "divider_min": null,
      "straight_back": null
     },
-    "notes": "矩形主体。背面パネルの帯が付く型もある"
+    "notes": "矩形主体。背面パネルの帯が付く型もある。2026-12-07：短辺上限 850→1000（イトーキ実測 6,370件中 13 distinct／35ファイルが 850〜1000。拡張域に重なる既存パターンは自販機のみで、該当する実測机はない。ベッド実測点とは内側閉形（机なし・ベッドあり）で分かれる）"
+   },
+   {
+    "origin": "rule",
+    "label": "円型テーブル",
+    "size_range_mm": {
+     "short": [
+      700,
+      1500
+     ],
+     "long": [
+      700,
+      1500
+     ]
+    },
+    "aspect_range": [
+     0.85,
+     1.35
+    ],
+    "primitives": {
+     "arc_share": [
+      0.9,
+      1
+     ],
+     "closed_outline": true,
+     "inner_closed": true,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "2026-12-07：イトーキ実測 7 distinct／43ファイル（750・900・1050・1100・1200・1400・1500角級）。重なる既存パターンなし。小便器帯（長辺585まで）・洗面化粧台（弧率0.35まで）・ベッド（長辺1905〜）のいずれも外れる",
+    "needs_features": [
+     "innerClosed"
+    ]
+   },
+   {
+    "origin": "rule",
+    "label": "内側あり机・テーブル（短辺810以上）",
+    "size_range_mm": {
+     "short": [
+      810,
+      1600
+     ],
+     "long": [
+      1000,
+      1800
+     ]
+    },
+    "aspect_range": [
+     1,
+     2.2
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.35
+     ],
+     "closed_outline": true,
+     "inner_closed": true,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "2026-12-07：イトーキ実測 50 distinct／184ファイル（配線口・引出し線のある大型机・会議テーブル）。既知のタイトル欄ロゴ（1377×678・内側あり）は短辺678のため帯から外れる。810×1250級は自販機帯と重なる。弧率0の机はソファ2人掛け（950×1650・内側あり・弧率0）と競合する可能性あり",
+    "needs_features": [
+     "innerClosed"
+    ]
    },
    {
     "origin": "rule",
@@ -1917,7 +1982,7 @@ export const SYM_DICT = [
     "label": "椅子（低弧率・実測）",
     "size_range_mm": {
      "short": [
-      420,
+      410,
       580
      ],
      "long": [
@@ -1939,7 +2004,7 @@ export const SYM_DICT = [
      "divider_min": null,
      "straight_back": null
     },
-    "notes": "CADシンボル集の集計実測（2026-12-01、椅子4件・本体輪郭のみ）に基づく一般化。木製・来客用は弧率0.09〜0.23と低く、従来ルール（弧率0.3以上）が当たらない系統",
+    "notes": "CADシンボル集の集計実測（2026-12-01、椅子4件・本体輪郭のみ）に基づく一般化。木製・来客用は弧率0.09〜0.23と低く、従来ルール（弧率0.3以上）が当たらない系統。2026-12-07：短辺下限 420→410（イトーキ実測 410×480／490／530／560級。400級は大天の洗面器の破片（400×460・弧率0.14〜0.16・分割線4本）と寸法・弧率とも重なり区別できないため、400は入れない。日本モウルドの電気温水器 500×400 も椅子と読んでしまったため、410に留める）",
     "needs_features": [
      "arcShare"
     ]
@@ -1963,7 +2028,7 @@ export const SYM_DICT = [
     ],
     "primitives": {
      "arc_share": [
-      0.3,
+      0.2,
       1
      ],
      "closed_outline": true,
@@ -1971,7 +2036,7 @@ export const SYM_DICT = [
      "divider_min": null,
      "straight_back": null
     },
-    "notes": "メーカーCAD平面の集計実測（2026-12-01、事務椅子6件・本体輪郭のみ）に基づく一般化。短辺543〜666・長辺582〜699、座面の内形あり・弧率0.31〜0.70",
+    "notes": "メーカーCAD平面の集計実測（2026-12-01、事務椅子6件・本体輪郭のみ）に基づく一般化。短辺543〜666・長辺582〜699、座面の内形あり・弧率0.31〜0.70。2026-12-07：弧率下限 0.3→0.2（イトーキ実測 15 distinct／88ファイルが弧率0.2〜0.25。短辺560〜570級は洗面器、600×610〜630級は縦型洗濯機、630×630級は防水パンと重なるため条件付き）",
     "needs_features": [
      "innerClosed"
     ]
@@ -3463,6 +3528,70 @@ export const SYM_DICT = [
     }
    },
    {
+    "origin": "rule",
+    "label": "キッチンシンク単槽（実測）",
+    "size_range_mm": {
+     "short": [
+      470,
+      530
+     ],
+     "long": [
+      770,
+      830
+     ]
+    },
+    "aspect_range": [
+     1.4,
+     1.75
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.15
+     ],
+     "closed_outline": true,
+     "inner_closed": true,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "2026-12-07：Cadtorial 実測（単槽 500×800、弧率0.04、内側あり）。既存の nasji 単槽実測点（558.8×762・弧率0.33）より長辺が大きく弧率が低い流儀。洗面器（カウンター 370〜570×440〜760）とは長辺800で分かれる",
+    "needs_features": [
+     "innerClosed"
+    ]
+   },
+   {
+    "origin": "rule",
+    "label": "キッチンシンク2槽（実測）",
+    "size_range_mm": {
+     "short": [
+      470,
+      530
+     ],
+     "long": [
+      1130,
+      1190
+     ]
+    },
+    "aspect_range": [
+     2.1,
+     2.5
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.15
+     ],
+     "closed_outline": true,
+     "inner_closed": false,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "2026-12-07：Cadtorial 実測（2槽 500×1160、弧率0.11、内側なし）。既存の nasji 2槽実測点（558.8×838.2・弧率0.4）より長辺が大きい。洗面器（カウンター）とは長辺1160で分かれる",
+    "needs_features": [
+     "innerClosed"
+    ]
+   },
+   {
     "origin": "measured",
     "label": "nasji-sink-mop（nasji実測）",
     "source": {
@@ -3723,11 +3852,11 @@ export const SYM_DICT = [
     "size_range_mm": {
      "short": [
       90,
-      190
+      300
      ],
      "long": [
       90,
-      190
+      300
      ]
     },
     "aspect_range": [
@@ -3744,7 +3873,7 @@ export const SYM_DICT = [
      "divider_min": null,
      "straight_back": null
     },
-    "notes": "床排水金具の目皿外径は配管径で決まる（JCW 203/204、中部コーポレーション公表値：40→φ100、50→φ130、65→φ155、75→φ180、100→φ215）。平面では φ100〜200級の円で描かれる。AIテスト図面の実測 φ120 とも一致（2026-11-24追加）"
+    "notes": "床排水金具の目皿外径は配管径で決まる（JCW 203/204、中部コーポレーション公表値：40→φ100、50→φ130、65→φ155、75→φ180、100→φ215）。平面では φ100〜200級の円で描かれる。AIテスト図面の実測 φ120 とも一致（2026-11-24追加）。2026-12-07：外径上限 190→300（ダイドレ排水設備 65ファイル・441組の円ペア中 366組が外径100〜350・弧率0.91〜1.00。innerClosed はスロット環の人工物のため要求しない。300〜350は小便器帯（短辺300〜）と重なり寸法だけでは分けられないため上限を300に留める。300〜350の排水口は未対応として記録）"
    },
    {
     "origin": "rule",
@@ -3752,11 +3881,11 @@ export const SYM_DICT = [
     "size_range_mm": {
      "short": [
       90,
-      190
+      300
      ],
      "long": [
       90,
-      190
+      300
      ]
     },
     "aspect_range": [
@@ -3773,7 +3902,7 @@ export const SYM_DICT = [
      "divider_min": null,
      "straight_back": null
     },
-    "notes": "同上。二重円（目皿＋枠）で描かれる場合（2026-11-24追加）"
+    "notes": "同上。二重円（目皿＋枠）で描かれる場合（2026-11-24追加）。2026-12-07：外径上限 190→300（ダイドレ実測。内円そのものは外環との隙間5〜30mmで inset 規則を満たさないため、innerClosed=true の値はスロット環の人工物。300〜350は小便器帯と重なるため上限を300に留める）"
    },
    {
     "origin": "measured",
@@ -3927,6 +4056,35 @@ export const SYM_DICT = [
      "inner_closed": true,
      "n_entities": 7
     }
+   },
+   {
+    "origin": "rule",
+    "label": "消火器本体（平面）",
+    "size_range_mm": {
+     "short": [
+      101,
+      140
+     ],
+     "long": [
+      146,
+      210
+     ]
+    },
+    "aspect_range": [
+     1.3,
+     1.6
+    ],
+    "primitives": {
+     "arc_share": [
+      0.81,
+      1
+     ],
+     "closed_outline": true,
+     "inner_closed": false,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "2026-12-07：CAD素材.com 消火器シートの平面 3件（101×210・105×146・140×210、弧率0.81〜1.00、内側なし）。床排水口（縦横比1〜1.12）とは縦横比1.3〜1.6で分かれる。キャビネット（203.2×304.8）とは別物（本体と箱）"
    }
   ]
  },
@@ -4252,6 +4410,150 @@ export const SYM_DICT = [
      1.2
     ],
     "notes": "本体は一点鎖線・二点鎖線＋SS記号だが、現在の特徴量には線種が無いため、この署名は線種が特徴量に入った時のための置き場。現行の検出経路（クラスタは短辺280mm未満を拾わない）ではほぼ発火しない。文字側の SS（建具略号）が現行の手がかり。2026-11-30 web収集より。capNear（要確認止まり）"
+   }
+  ]
+ },
+ {
+  "id": "air-conditioner",
+  "category": "エアコン",
+  "kind": "設備",
+  "patterns": [
+   {
+    "origin": "rule",
+    "label": "カセット型",
+    "size_range_mm": {
+     "short": [
+      400,
+      960
+     ],
+     "long": [
+      950,
+      1250
+     ]
+    },
+    "aspect_range": [
+     1,
+     3
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.06
+     ],
+     "closed_outline": true,
+     "inner_closed": true,
+     "divider_min": 80,
+     "straight_back": null
+    },
+    "notes": "2026-12-07：Cadtorial 実測（カセット1方向 414×1200・カセット 950×950、弧率0.04〜0.05、内側あり、分割線88〜99本）＋CAD素材.com エアコン26件と整合。分割線が条件（div≥80）",
+    "needs_features": [
+     "dividers",
+     "innerClosed"
+    ]
+   },
+   {
+    "origin": "rule",
+    "label": "スプリット室内機",
+    "size_range_mm": {
+     "short": [
+      200,
+      300
+     ],
+     "long": [
+      800,
+      1000
+     ]
+    },
+    "aspect_range": [
+     2.5,
+     5
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.1
+     ],
+     "closed_outline": true,
+     "inner_closed": false,
+     "divider_min": 30,
+     "straight_back": null
+    },
+    "notes": "2026-12-07：Cadtorial 実測（室内機 230×900、弧率0.06、内側なし、分割線65本）。折戸帯（120〜450×550〜1300）と寸法・弧率とも重なるため、分割線（ルーバー線 div≥30）が分離条件。折戸のジグザグ線が分割線に数えられる可能性があり、実図面での検証が必要",
+    "needs_features": [
+     "dividers",
+     "innerClosed"
+    ]
+   },
+   {
+    "origin": "rule",
+    "label": "室外機",
+    "size_range_mm": {
+     "short": [
+      300,
+      800
+     ],
+     "long": [
+      800,
+      1300
+     ]
+    },
+    "aspect_range": [
+     1,
+     4.5
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.25
+     ],
+     "closed_outline": true,
+     "inner_closed": null,
+     "divider_min": 30,
+     "straight_back": null
+    },
+    "notes": "2026-12-07：Cadtorial 実測（室外機 330×850・VRF室外機 765×1240、弧率0.02〜0.23、分割線32〜99本）。分割線が条件（div≥30）",
+    "needs_features": [
+     "dividers"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "water-tank",
+  "category": "給水タンク",
+  "kind": "設備",
+  "patterns": [
+   {
+    "origin": "rule",
+    "label": "給水タンク（丸形）",
+    "size_range_mm": {
+     "short": [
+      1100,
+      1550
+     ],
+     "long": [
+      1100,
+      1550
+     ]
+    },
+    "aspect_range": [
+     0.9,
+     1.1
+    ],
+    "primitives": {
+     "arc_share": [
+      0.68,
+      0.97
+     ],
+     "closed_outline": true,
+     "inner_closed": true,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "notes": "2026-12-07：Cadtorial 実測 3件（1100×1100・1550×1550・1520×1520、弧率0.68〜0.97、内側あり）。電気温水器「丸形」（640〜740・内側なし）とは寸法・内側で分かれる",
+    "needs_features": [
+     "innerClosed"
+    ]
    }
   ]
  }

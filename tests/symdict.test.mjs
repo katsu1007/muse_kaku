@@ -66,8 +66,9 @@ test('外形だけの判定：大便器 398×497mm は洗面器などと分か�
   assert.equal(r.verdict, 'near');
 });
 
-test('外形だけの判定：辞書に無い大きさ（2000×900mm）は不明', () => {
-  const r = classifyBox([0, 0, 2.0, 0.9]);
+test('外形だけの判定：辞書に無い大きさ（3000×3000mm）は不明', () => {
+  /* 2000×900 は sw.91 C2（机・一般の短辺上限 850→1000）で机になったため、未知の大きさを 3000×3000 に変えた */
+  const r = classifyBox([0, 0, 3.0, 3.0]);
   assert.equal(r.verdict, 'unknown');
   assert.equal(r.category, null);
 });
@@ -126,7 +127,7 @@ test('表示用判定（sw.46）：自分の辞書の確定は落とさない／
   assert.equal(n.verdict, 'near');
   assert.equal(n.rawVerdict, 'near');
   assert.equal(n.capped, undefined);
-  const u = classifyFixtureDisplay([0, 0, 2.0, 0.9]);
+  const u = classifyFixtureDisplay([0, 0, 3.0, 3.0]);
   assert.equal(u.verdict, 'unknown');
   assert.equal(u.rawVerdict, 'unknown');
 });
@@ -632,4 +633,142 @@ test('buildChairContexts が器具名ラベルを付け、机の確定を類似�
   const ctxs = buildChairContexts([desk], base, { texts: [{ t: '小便器', x: 0.6, y: 1.0 }] });
   assert.ok(ctxs[0] && ctxs[0].labels && ctxs[0].labels.length === 1);
   assert.equal(classifyCluster(desk, [], ctxs[0]).verdict, 'near');
+});
+
+/* ---------- 2026-12-07：商用に問題がある資料の実測取り込み（sw.91） ---------- */
+
+test('sw.91 A：タンクレス 418×772（短辺416〜435）は洋式大便器', () => {
+  const r = classifySymbol({ short: 418, long: 772, arcShare: 0.7, closed: true, innerClosed: false, dividers: null });
+  assert.equal(r.result, '洋式大便器');
+  const r2 = classifySymbol({ short: 434, long: 775, arcShare: 0.65, closed: true, innerClosed: false, dividers: null });
+  assert.equal(r2.result, '洋式大便器');
+});
+
+test('sw.91 A：タンクレスの境界外 440×775 は洋式大便器にならない', () => {
+  const r = classifySymbol({ short: 440, long: 775, arcShare: 0.7, closed: true, innerClosed: false, dividers: null });
+  assert.notEqual(r.category, '洋式大便器');
+});
+
+test('sw.91 C1：円型テーブル 1200×1200（弧率1・内側あり）は机・デスク', () => {
+  const r = classifySymbol({ short: 1200, long: 1200, arcShare: 1, closed: true, innerClosed: true, dividers: null });
+  assert.equal(r.result, '机・デスク');
+  assert.equal(r.label, '円型テーブル');
+});
+
+test('sw.91 C1：円型テーブルは内側なしでは当たらない', () => {
+  const r = classifySymbol({ short: 1200, long: 1200, arcShare: 1, closed: true, innerClosed: false, dividers: null });
+  assert.notEqual(r.category, '机・デスク');
+});
+
+test('sw.91 C2：机・一般 900×1800・950×2000（短辺850〜1000）は机・デスク', () => {
+  for (const [s, l] of [[900, 1800], [950, 2000]]) {
+    const r = classifySymbol({ short: s, long: l, arcShare: 0, closed: true, innerClosed: false, dividers: null });
+    assert.equal(r.result, '机・デスク', `${s}x${l}`);
+  }
+});
+
+test('sw.91 C2：机・一般の境界外 1100×1800 は机・デスクにならない', () => {
+  const r = classifySymbol({ short: 1100, long: 1800, arcShare: 0, closed: true, innerClosed: false, dividers: null });
+  assert.notEqual(r.category, '机・デスク');
+});
+
+test('sw.91 C3：事務椅子 600×690（弧率0.25・内側あり）は椅子', () => {
+  const r = classifySymbol({ short: 600, long: 690, arcShare: 0.25, closed: true, innerClosed: true, dividers: null });
+  assert.equal(r.result, '椅子');
+});
+
+test('sw.91 C3：事務椅子と縦型洗濯機が重なる 600×610（弧率0.22）は確定しない', () => {
+  const r = classifySymbol({ short: 600, long: 610, arcShare: 0.22, closed: true, innerClosed: true, dividers: null });
+  assert.equal(r.result, '要確認');
+});
+
+test('sw.91 C4：低弧率椅子 410×480（短辺410〜419）は椅子', () => {
+  const r = classifySymbol({ short: 410, long: 480, arcShare: 0.1, closed: true, innerClosed: null, dividers: null });
+  assert.equal(r.result, '椅子');
+});
+
+test('sw.91 C4：低弧率椅子の境界外 390×480 は椅子にならない', () => {
+  const r = classifySymbol({ short: 390, long: 480, arcShare: 0.1, closed: true, innerClosed: null, dividers: null });
+  assert.notEqual(r.category, '椅子');
+});
+
+test('sw.91 C6：内側あり机 900×1600・1200×1200（短辺810以上）は机・デスク', () => {
+  for (const [s, l, a] of [[900, 1600, 0.1], [1200, 1200, 0.1]]) {
+    const r = classifySymbol({ short: s, long: l, arcShare: a, closed: true, innerClosed: true, dividers: null });
+    assert.equal(r.result, '机・デスク', `${s}x${l}`);
+  }
+});
+
+test('sw.91 C6：タイトル欄ロゴ 1377×678（内側あり）は机・デスクにならない', () => {
+  const r = classifySymbol({ short: 678, long: 1377, arcShare: 0.3, closed: true, innerClosed: true, dividers: null });
+  assert.notEqual(r.category, '机・デスク');
+});
+
+test('sw.91 排水口：300×300・250×250（二重円）は床排水口', () => {
+  const r = classifySymbol({ short: 300, long: 300, arcShare: 1, closed: true, innerClosed: false, dividers: null });
+  assert.equal(r.result, '床排水口');
+  const r2 = classifySymbol({ short: 250, long: 250, arcShare: 0.95, closed: true, innerClosed: true, dividers: null });
+  assert.equal(r2.result, '床排水口');
+});
+
+test('sw.91 排水口：400×400 は床排水口にならない', () => {
+  const r = classifySymbol({ short: 400, long: 400, arcShare: 1, closed: true, innerClosed: false, dividers: null });
+  assert.notEqual(r.category, '床排水口');
+});
+
+test('sw.91 消火器本体 120×180（弧率0.9・縦横比1.5）は消火器', () => {
+  const r = classifySymbol({ short: 120, long: 180, arcShare: 0.9, closed: true, innerClosed: false, dividers: null });
+  assert.equal(r.result, '消火器');
+});
+
+test('sw.91 消火器本体は弧率0.5では当たらない', () => {
+  const r = classifySymbol({ short: 120, long: 180, arcShare: 0.5, closed: true, innerClosed: false, dividers: null });
+  assert.notEqual(r.category, '消火器');
+});
+
+test('sw.91 エアコン：カセット 950×950（div 90）・室外機 330×850（div 32）はエアコン', () => {
+  const cases = [
+    { short: 950, long: 950, arcShare: 0.04, closed: true, innerClosed: true, dividers: 90 },
+    { short: 330, long: 850, arcShare: 0.23, closed: true, innerClosed: false, dividers: 32 },
+  ];
+  for (const f of cases) {
+    const r = classifySymbol(f);
+    assert.equal(r.result, 'エアコン', JSON.stringify(f));
+  }
+});
+
+test('sw.91 エアコン：スプリット室内機 230×900（div 65）は消火栓箱と僅差で確定しない', () => {
+  /* 消火栓箱（200〜300×600〜1100）と寸法が重なり、スコア差 0.01 で要確認止まり。形だけでは確定しないのが正しい */
+  const r = classifySymbol({ short: 230, long: 900, arcShare: 0.06, closed: true, innerClosed: false, dividers: 65 });
+  assert.equal(r.result, '要確認');
+  assert.equal(r.category, 'エアコン');
+});
+
+test('sw.91 エアコン：分割線の特徴が無ければ当たらない', () => {
+  const r = classifySymbol({ short: 950, long: 950, arcShare: 0.04, closed: true, innerClosed: true, dividers: null });
+  assert.notEqual(r.category, 'エアコン');
+  const r2 = classifySymbol({ short: 230, long: 900, arcShare: 0.06, closed: true, innerClosed: false, dividers: 5 });
+  assert.notEqual(r2.category, 'エアコン');
+});
+
+test('sw.91 給水タンク 1300×1300（弧率0.85・内側あり）は給水タンク', () => {
+  const r = classifySymbol({ short: 1300, long: 1300, arcShare: 0.85, closed: true, innerClosed: true, dividers: null });
+  assert.equal(r.result, '給水タンク');
+});
+
+test('sw.91 給水タンクは内側なしでは当たらない', () => {
+  const r = classifySymbol({ short: 1300, long: 1300, arcShare: 0.85, closed: true, innerClosed: false, dividers: null });
+  assert.notEqual(r.category, '給水タンク');
+});
+
+test('sw.91 キッチンシンク単槽 500×800・2槽 500×1160 は流し・SK', () => {
+  const r = classifySymbol({ short: 500, long: 800, arcShare: 0.04, closed: true, innerClosed: true, dividers: null });
+  assert.equal(r.result, '流し・SK');
+  const r2 = classifySymbol({ short: 500, long: 1160, arcShare: 0.11, closed: true, innerClosed: false, dividers: null });
+  assert.equal(r2.result, '流し・SK');
+});
+
+test('sw.91 キッチンシンクは弧率0.4では当たらない', () => {
+  const r = classifySymbol({ short: 500, long: 800, arcShare: 0.4, closed: true, innerClosed: true, dividers: null });
+  assert.notEqual(r.category, '流し・SK');
 });

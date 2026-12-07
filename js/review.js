@@ -24,7 +24,7 @@ export const CATEGORY_TYPE = {
   '洋式大便器': 'toilet', '和式便器': 'toilet', '小便器': 'urinal',
   '洗面器': 'counter', '手洗い': 'sink', '流し・SK': 'sink', '流し台': 'sink',
   '浴槽': 'bath', 'キッチン・洗濯設備': 'kitchen', '掃除流し': 'slop',
-  'エアコン': null, 'モニター': null,
+  'エアコン': null, 'モニター': null, '給水タンク': null,
 };
 
 /* ---------- 状態の写し（§1.1） ---------- */
