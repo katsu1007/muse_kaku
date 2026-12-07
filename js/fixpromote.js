@@ -175,12 +175,16 @@ if (dWet <= WET_DIST_MAX && dWet < dOther) { push({ j, b: x.b, t: 'counter', cat
 }
 }
 /* 洗面器＝水栓付き壁掛け（sw.66）：水栓の証拠分岐で決着した確定だけを上げる。
-* 部屋の鍵はこの経路専用（トイレ・洗面の名前も対象、距離 0.7m）。 */
+ * 部屋の鍵はこの経路専用（トイレ・洗面の名前も対象、距離 0.7m）。
+ * sw.87：単独の鉢に水栓があるだけではカウンター（2つのボウルが1つの枠に
+ * 入った物）とは決められないため、手洗器（sink）として上げる。カウンターに
+ * するには枠の判定（KF_tubs／bath-bowls の枠条件）が要る。実測：この経路は
+ * 全10図面で三井屋の女子手洗い3件（500×407）にだけ発火する */
 if (v.verdict === 'hit' && v.category === '洗面器' && v.faucet === true) {
 let dW = Infinity, dO = Infinity;
 for (const P of faucetWetPolys) dW = Math.min(dW, dPoly(cx, cy, P));
 for (const P of faucetOtherPolys) dO = Math.min(dO, dPoly(cx, cy, P));
-if (dW <= FAUCET_DIST_MAX && dW < dO) { push({ j, b: x.b, t: 'counter', category: '洗面器', score: v.score}); return;}
+if (dW <= FAUCET_DIST_MAX && dW < dO) { push({ j, b: x.b, t: 'sink', category: '洗面器', score: v.score}); return;}
 }
 /* SK（掃除流し）＝排水口の小円がある四角い箱（kaku_generation からの取り込み・2026-12-02）。
  * 部屋の鍵はかけない（SK のある小部屋は区画の名前が付かないことがある）。形の材料は排水口の印

@@ -24,6 +24,7 @@ import { supplementFaces, polygonizeFaces, segsWithoutClusters } from './polygon
 import { extractDxfDims, checkDimensions, dimCheckFor } from './dxf-dims.js';
 import { estimateSymScale, symScaleFor, scaleCheck, scaleTargetFor, userCoef, scaleGeomBy } from './symscale.js';
 import { correctFixtureTypes } from './typefix.js';
+import { sheetFixtureCounts } from './sheets.js';
 import { analyzeHangWalls } from './hangwall.js';
 import { detectOpenings } from './openings.js';
 import { countElectrical, ELEC_KIND_LABEL } from './eleccount.js';
@@ -564,7 +565,11 @@ export function typeFixMap(d) {
   let words = [];
   try { words = joinTexts((d.src2 && d.src2.texts) || []).texts || []; } catch (e) { words = []; }
   const bowlKnown = fx.some(x => x && x.sf);
-  try { map = correctFixtureTypes(fxT, { verdicts, texts: (d.src2 && d.src2.texts) || [], zoneNames: (d.zones || []).map(z => z.name).filter(Boolean), scale, faces, segs, colSegs: psegs, roomFaces, words, bowlKnown }); }
+  /* 表・表題欄・記事の範囲の印（sw.87）：symList と同じ titleRegionFlags の呼び方。
+   * 範囲の中の器具は器具ではない物として表示から外す（typefix ルール22） */
+  const analysis = (d && d.analysis) || null;
+  const titleFlags = analysis ? titleRegionFlags(fx.map(x => x && x.b), analysis.regions || [], (d.plan && d.plan.faces) || [], analysis.marks || {}) : fx.map(() => false);
+  try { map = correctFixtureTypes(fxT, { verdicts, texts: (d.src2 && d.src2.texts) || [], zoneNames: (d.zones || []).map(z => z.name).filter(Boolean), scale, faces, segs, colSegs: psegs, roomFaces, words, bowlKnown, titleFlags }); }
   catch (e) { console.warn('器具のタイプ補正に失敗', e); }
   tfCache.set(d, { S, tsig, zsig, psegs, pfaces: (d.plan && d.plan.faces) || null, map });
   return map;
@@ -1118,12 +1123,21 @@ function fixLinesDialog(p, after) {
     return `<option value="">入れない</option>` + list.map(i => `<option value="${esc(i.id)}" ${i.id === def ? 'selected' : ''}>${esc(i.name)}${i.spec ? ' ' + esc(i.spec) : ''}（${yen(i.price)}）</option>`).join('');
   };
   const skip = (c.unknown || 0) + (c.other || 0);
+  /* シート別集計（sw.87）：シートが2つ以上ある図面では、シートごとの件数も出す。
+   * 現況図がシートとして検出されない図面では、その器具は「シート外」に入る */
+  const sheetCounts = sheetFixtureCounts(fx, fx.map((x, k) => effT(x, k)), (p.drawing && p.drawing.analysis && p.drawing.analysis.sheets) || null);
+  const sheetText = !sheetCounts ? '' : (() => {
+    const part = r => Object.keys(r.counts).filter(t => FIX_ITEMS[t]).map(t => `${FIX_NAMES[t]}${r.counts[t]}`).join('・');
+    const bits = sheetCounts.rows.map(r => { const p = part(r); return p ? `${r.title}：${p}` : ''; }).filter(Boolean);
+    if (sheetCounts.unassigned.total) { const p = part(sheetCounts.unassigned); if (p) bits.push(`シート外：${p}`); }
+    return bits.length ? `シート別：${bits.join(' ／ ')}。` : '';
+  })();
   /* 新しい読み取りを選んだ図面で、図面の表（設備機器）に品番が書いてあれば、本体の行の品番に入れる */
   const eq = (p.drawing && p.drawing.reader === 'v2' && p.drawing.analysis && p.drawing.analysis.equip) || [];
   const codeOfType = t => modelFor(t, eq);
   const m = modal({
     title: '図面の器具を明細に入れる', wide: true,
-    body: `<p class="small muted" style="margin-top:0">種類ごとに、入れる品目と数を確かめてください。前に入れた器具の行は入れ直します。${skip ? `「判定保留」「器具ではない」の ${skip} 個は入れません。` : ''}${nRej ? `確認で却下した ${nRej} 個は数えていません。` : ''}${nCorr ? `種類は辞書と寸法で照合した補正後の表示です（補正 ${nCorr} 件。理由は図面タブのシンボル判定の一覧で見られます）。` : ''}</p>
+    body: `<p class="small muted" style="margin-top:0">種類ごとに、入れる品目と数を確かめてください。前に入れた器具の行は入れ直します。${skip ? `「判定保留」「器具ではない」の ${skip} 個は入れません。` : ''}${nRej ? `確認で却下した ${nRej} 個は数えていません。` : ''}${nCorr ? `種類は辞書と寸法で照合した補正後の表示です（補正 ${nCorr} 件。理由は図面タブのシンボル判定の一覧で見られます）。` : ''}${sheetText}</p>
       <div class="grid" style="gap:10px">${types.map(t => `<div class="card" style="padding:12px" data-ft="${t}"><div class="row" style="margin-bottom:8px"><b>${esc(FIX_NAMES[t])}</b><span class="pill info">図面で ${c[t]} 個</span>${corrIn[t] ? `<span class="pill warn">うち補正 ${corrIn[t]} 件</span>` : ''}${unrev[t] ? `<span class="pill warn">未確認 ${unrev[t]} 件</span>` : ''}${codeOfType(t) ? `<span class="pill ok">図面の品番 ${esc(codeOfType(t))}</span>` : ''}</div>
         <div class="grid g3"><label class="f">本体<select class="in" data-k="body">${opts2(t, 'mat', FIX_ITEMS[t][0])}</select></label>
         <label class="f">取付の手間<select class="in" data-k="labor">${opts2(t, 'labor', FIX_ITEMS[t][1])}</select></label>

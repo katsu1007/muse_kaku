@@ -143,11 +143,11 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
  * 洗面カウンターは同寸法のボウル面が2枚並び、真の浴槽は槽の面が1枚だけ。
  * 洋式大便器は壁側にタンクの帯（幅いっぱいの直線）があり、小便器には無い。 */
 
-/* 箱の中にある「ボウル面」の数を数える。同寸法（±15%）の面のグループの最大値。
+/* 箱の中にある「ボウル面」の箱を返す。同寸法（±15%）の面のグループの最大値。
  * ボウル面の条件：短辺 280〜680mm・長辺 300〜800mm・面積 0.10㎡ 以上。
- * 面が取れない図面（faces が無い）では 0 を返し、ルールは発火しない */
-export function countBowls(b, faces) {
-  if (!b || !faces || !faces.length) return 0;
+ * 面が取れない図面（faces が無い）では [] を返す */
+export function bowlFaces(b, faces) {
+  if (!b || !faces || !faces.length) return [];
   const x0 = Math.min(b[0], b[2]) + 0.01, x1 = Math.max(b[0], b[2]) - 0.01;
   const y0 = Math.min(b[1], b[3]) + 0.01, y1 = Math.max(b[1], b[3]) - 0.01;
   const cands = [];
@@ -160,16 +160,66 @@ export function countBowls(b, faces) {
     const w = (fx1 - fx0) * 1000, h = (fy1 - fy0) * 1000;
     const short = Math.min(w, h), long = Math.max(w, h);
     if (short < 280 || short > 680 || long < 300 || long > 800) continue;
-    cands.push({ short, long });
+    cands.push({ b: [fx0, fy0, fx1, fy1], short, long });
   }
-  let best = 0;
+  let best = [];
   for (const s of cands) {
     const asp = s.long / s.short;
-    const n = cands.filter(o => Math.abs(o.short - s.short) <= s.short * 0.15 && Math.abs(o.long - s.long) <= s.long * 0.15
-      && Math.abs(o.long / o.short - asp) <= asp * 0.15).length;
-    if (n > best) best = n;
+    const grp = cands.filter(o => Math.abs(o.short - s.short) <= s.short * 0.15 && Math.abs(o.long - s.long) <= s.long * 0.15
+      && Math.abs(o.long / o.short - asp) <= asp * 0.15);
+    if (grp.length > best.length) best = grp;
   }
-  return best;
+  return best.map(o => o.b);
+}
+
+/* 箱の中にある「ボウル面」の数を数える（bowlFaces の件数）。
+ * 面が取れない図面（faces が無い）では 0 を返し、ルールは発火しない */
+export function countBowls(b, faces) {
+  return bowlFaces(b, faces).length;
+}
+
+/* カウンターの枠：2つ以上のボウル面を両方とも跨ぐ連続した横線が上と下にあるか（sw.87）。
+ * fixrescue.js の KF_counterFrame と同じ判定（上はボウル上面から 20cm 上まで、
+ * 下はボウル下面から 20cm 下まで。線は y 方向に 3cm 以内で束ね、すき間 2cm 以内で
+ * つなげて1本の走りとし、その走りがボウルの両端を覆うこと）。
+ * 実測（三井屋 F4 の 1655×755 カウンター）：上は y=-2.844 の1本線、下は
+ * y=-3.294/-3.31 のつながった走りで、どちらも2つのボウルの両端を覆う。
+ * 右辺 x=2.422 に線が無いため、4辺の枠では判定できない（左右の辺は問わない） */
+export function hasCounterFrame(boxes, segs) {
+  if (!boxes || boxes.length < 2 || !segs || !segs.length) return false;
+  let ux0 = Infinity, ux1 = -Infinity, uy0 = Infinity, uy1 = -Infinity;
+  for (const b of boxes) { ux0 = Math.min(ux0, b[0]); ux1 = Math.max(ux1, b[2]); uy0 = Math.min(uy0, b[1]); uy1 = Math.max(uy1, b[3]); }
+  const lo = ux0 - 0.05, hi = ux1 + 0.05;
+  const runAt = (yLo, yHi) => {
+    const hs = [];
+    for (const s of segs) {
+      if (!s || s.length < 4) continue;
+      if (Math.abs(s[1] - s[3]) >= 0.005) continue;
+      const y = (s[1] + s[3]) / 2;
+      if (y < yLo || y > yHi) continue;
+      const x0 = Math.min(s[0], s[2]), x1 = Math.max(s[0], s[2]);
+      if (x1 - x0 < 0.03 || x1 < lo || x0 > hi) continue;
+      hs.push({ y, x0, x1 });
+    }
+    hs.sort((a, b) => a.y - b.y);
+    const test = c => {
+      if (!c || !c.length) return false;
+      const iv = c.map(h => [h.x0, h.x1]).sort((a, b) => a[0] - b[0]);
+      let cs = iv[0][0], ce = iv[0][1];
+      for (let i = 1; i < iv.length; i++) {
+        if (iv[i][0] <= ce + 0.02) ce = Math.max(ce, iv[i][1]);
+        else { if (cs <= lo && ce >= hi) return true; cs = iv[i][0]; ce = iv[i][1]; }
+      }
+      return cs <= lo && ce >= hi;
+    };
+    let cluster = null;
+    for (const h of hs) {
+      if (cluster && h.y - cluster[cluster.length - 1].y <= 0.03) cluster.push(h);
+      else { if (test(cluster)) return true; cluster = [h]; }
+    }
+    return test(cluster);
+  };
+  return runAt(uy1 - 0.06, uy1 + 0.20) && runAt(uy0 - 0.20, uy0 + 0.06);
 }
 
 /* 箱の中に「槽（シンク）らしい内形」があるか（sw.46、ルール4 の歯止め）。
@@ -259,7 +309,7 @@ export function hasTankBand(b, segs) {
   return false;
 }
 
-export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], zoneNames = [], scale = 1, faces = null, segs = null, colSegs = null, roomFaces = null, words = null, bowlKnown = false } = {}) {
+export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], zoneNames = [], scale = 1, faces = null, segs = null, colSegs = null, roomFaces = null, words = null, bowlKnown = false, titleFlags = null } = {}) {
   const f = Number(scale) > 0 ? Number(scale) : 1;
   const F = (fixtures || []).map((x, i) => {
     if (!x || !x.b) return null;
@@ -302,6 +352,13 @@ export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], 
   const out = F.map(a => {
     if (!a || a.edited) return null;   /* 利用者が直した器具は、その判断を優先する */
     const v = a.v, vHit = v && v.verdict === 'hit', vCat = v && v.category;
+
+    /* ルール22 表・表題欄・記事の範囲の中の器具（sw.87）：表題欄・表・記事の範囲の
+       中にある物は、図面の注記・ロゴであって器具ではない。実測（10図面）：この範囲に
+       入るのは三井屋 F0（表題欄の会社マーク、辞書は机・デスク）と、既に「器具ではない物」
+       になっている7件だけで、実器具には当たらない。数えない物として表示から外す */
+    if (titleFlags && titleFlags[a.i]) return { shown: 'other', rule: 'title-region', confirm: false,
+      reason: '表・表題欄・記事の範囲の中にあるため、器具ではなく図面の注記・ロゴと見て器具から外しました' };
 
     /* ルール16 植木：洗面台・流しと言われたが、箱の中は短い斜め線が何十か所も交わる葉の集まり
        （kaku_generation からの取り込み・2026-12-02。江南のプランター6件が洗面台に化けていた） */
@@ -438,11 +495,29 @@ export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], 
 
     /* ルール6 ボウルが2個ある洗面カウンター：浴槽と言われた箱の中に、同寸法の
        ボウル面が2枚以上並んでいる（真の浴槽は槽の面が1枚だけ。実線で確認済み）。
-       辞書が浴槽と言い切る物は触らない */
+       辞書が浴槽と言い切る物は触らない。sw.87：2つのボウルが同じ閉じたカウンター枠の
+       内側にあること（上下の連続した横線が両方のボウルを跨ぐこと）も条件とする。
+       枠が無い物は独立の洗面器の可能性があるため、変換せず要確認だけ付ける */
     if (a.t === 'bath' && !(vHit && vCat === '浴槽')) {
       const g = geomOf(a);
-      if (g && g.bowls >= 2) return { shown: 'counter', rule: 'bath-bowls', confirm: false,
-        reason: `箱の中に同じ大きさのボウル（洗面器）が${g.bowls}個並んでいるため洗面台と表示（浴槽は槽が1つだけ）` };
+      if (g && g.bowls >= 2) {
+        const bf = bowlFaces(a.b, faces);
+        if (bf.length >= 2 && hasCounterFrame(bf, segs)) return { shown: 'counter', rule: 'bath-bowls', confirm: false,
+          reason: `箱の中に同じ大きさのボウル（洗面器）が${g.bowls}個並び、上下の枠の線が両方のボウルを跨いでいるため洗面台と表示（浴槽は槽が1つだけ）` };
+        return { shown: null, rule: 'bath-bowls-noframe', confirm: true,
+          reason: `箱の中に同じ大きさのボウルが${g.bowls}個並んでいるが、2つを1つの枠で囲む線が確認できないため、洗面台か独立の洗面器2台か決めず要確認` };
+      }
+    }
+
+    /* ルール21 1つの洗面器を洗面台にしない（sw.87）：洗面台と言われたが、辞書は洗面器と
+       言い切り、長さが 900mm 以下で、箱の中のボウル面が1つしか無い物。単独の手洗い
+       （壁掛けの小さい洗面器）の可能性が高く、カウンターには2つのボウルが要る。
+       形で決まった物（how 付き）や、面が取れない図面では発火しない。
+       実測（三井屋 F14：753×500、辞書 hit 洗面器、ボウル面1つ → 手洗い） */
+    if (!a.how && a.t === 'counter' && vHit && vCat === '洗面器' && a.long <= 900) {
+      const g = geomOf(a);
+      if (g && g.hasFaces && g.bowls === 1) return { shown: 'sink', rule: 'single-basin', confirm: false,
+        reason: `辞書は洗面器と言い、長さ${Math.round(a.long)}mmで箱の中のボウルが1つだけのため、洗面台ではなく手洗器と表示` };
     }
 
     /* ルール19 排水口の無い SK：SK（掃除流し）と言われたが、中心に排水口の小さい円が無く、

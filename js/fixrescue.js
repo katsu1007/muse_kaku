@@ -110,6 +110,18 @@ function KF_build(ents, P, roles) {
           const inner = g.filter(o => !inB(o) && o.cv); const sub = g.filter(inB);
           const bowl = inner.length ? 0 : KF_bowls(sub), burn = inner.length ? 0 : sub.filter(o => o.circ && o.r >= .05 && o.r <= .14).length, len = lg[0].L + lg[1].L + Math.max(lg[0].D, lg[1].D);
           const t = burn >= 2 || bowl >= 2 && len >= 3 ? 'kitchen' : bowl >= 1 ? 'counter' : null; if (t) { const lb = lg.slice().sort((p, q) => q.L - p.L)[0]; fx.push({ id: 'f' + (++n), b: r.b.map(v => Math.round(v * 1000) / 1000), t, ot: t, cv: r.cv, circ: r.circ, n: r.n, ly: r.ly, bw: bowl, L: lg.map(l => l.sd).join(''), back: lb.sd, bd: 0 }); return; } }
+        /* 角の丸い四角の槽（SK・カウンターの角鉢）。同じ大きさの槽が並ぶ所はカウンター1台、
+           1つだけで排水口の丸がある物は SK（sw.87：kaku_generation の tubs 分岐の写し） */
+        if (depth < 2 && Math.max(w, h) > .9) { const tb = KF_tubs(g); if (tb.length) { const used = new Set(), consumed = new Set();
+          tb.forEach(T => { if (used.has(T)) return; const row = tb.filter(q => !used.has(q) && KF_sameRow(T, q, tb)); row.forEach(q => used.add(q));
+            const B = row.reduce((a, q) => [Math.min(a[0], q.b[0]), Math.min(a[1], q.b[1]), Math.max(a[2], q.b[2]), Math.max(a[3], q.b[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+            const plan = KF_P(), segs = plan ? plan.segs : null;
+            const t = row.length >= 2 ? (KF_counterFrame(row.map(q => q.b), segs) ? 'counter' : null)
+              : (T.drain && Math.min(T.b[2] - T.b[0], T.b[3] - T.b[1]) >= .3 ? 'slop' : null); if (!t) return;
+            row.forEach(q => consumed.add(q));
+            put({ b: B, t, how: t === 'slop' ? 'sk' : 'bowlrow', cv: row.reduce((a, q) => a + q.cv, 0), circ: row.reduce((a, q) => a + (q.drain ? 1 : 0), 0), n: row.reduce((a, q) => a + q.items.length, 0), ly: g[0].ly, bowl: row.length, row: row.length }); });
+          const rest = g.filter(o => !tb.some(T => consumed.has(T) && o.b[0] >= T.b[0] - .01 && o.b[1] >= T.b[1] - .01 && o.b[2] <= T.b[2] + .01 && o.b[3] <= T.b[3] + .01));
+          if (rest.length < g.length) { if (rest.length) group(rest, depth + 1); return; } } }
         let rest = g, got = false; g.filter(o => o.cl && (o.b[2] - o.b[0]) >= .25 && (o.b[3] - o.b[1]) >= .25 && Math.max(o.b[2] - o.b[0], o.b[3] - o.b[1]) <= 3.6).sort((p, q) => (q.b[2] - q.b[0]) * (q.b[3] - q.b[1]) - (p.b[2] - p.b[0]) * (p.b[3] - p.b[1])).forEach(o => {
           if (!rest.includes(o)) return; const sub = rest.filter(q => q.b[0] >= o.b[0] - .01 && q.b[1] >= o.b[1] - .01 && q.b[2] <= o.b[2] + .01 && q.b[3] <= o.b[3] + .01); if (sub.length === g.length || sub.length < 3) return;
           const A = (o.b[2] - o.b[0]) * (o.b[3] - o.b[1]); if (sub.some(q => q !== o && q.cl && (q.b[2] - q.b[0]) * (q.b[3] - q.b[1]) > A * .3)) return; const r2 = mk(sub); if (r2.t) { put(r2); rest = rest.filter(q => !sub.includes(q)); got = true; } });
@@ -171,6 +183,74 @@ function KF_bowls(g) { const C = g.filter(o => Math.max(o.b[2] - o.b[0], o.b[3] 
   const K = B.filter(o => o.cv && Math.min(o.b[2] - o.b[0], o.b[3] - o.b[1]) >= .15 && Math.max(o.b[2] - o.b[0], o.b[3] - o.b[1]) <= .7); if (K.length < 2) return K.length;
   let G = [Infinity, Infinity, -Infinity, -Infinity]; g.forEach(o => { G = [Math.min(G[0], o.b[0]), Math.min(G[1], o.b[1]), Math.max(G[2], o.b[2]), Math.max(G[3], o.b[3])]; }); const mx = Math.max(...K.map(o => o.cv));
   return K.filter(o => o.cv >= mx * .25 || !(o.b[0] <= G[0] + .01 || o.b[1] <= G[1] + .01 || o.b[2] >= G[2] - .01 || o.b[3] >= G[3] - .01)).length; }
+/* 角の丸い四角の槽（SK・カウンターの角鉢）：線の端どうしでつながった閉じた形。
+   仕切りや扉の線と箱が重なって大きいかたまりになっていても、槽だけを取り出す
+   （sw.87：kaku_generation の KF_tubs の写し） */
+export function KF_tubs(g) { const it = g.filter(o => !o.circ && o.pts && o.pts.length >= 2 && Math.max(o.b[2] - o.b[0], o.b[3] - o.b[1]) <= .95); if (it.length > 4000) return [];
+  const key = p => Math.round(p[0] / .006) + ',' + Math.round(p[1] / .006), par = it.map((_, i) => i), f = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+  const at = {}; it.forEach((o, i) => { [o.pts[0], o.pts[o.pts.length - 1]].forEach(p => { const k = key(p); (at[k] = at[k] || []).push(i); }); });
+  Object.values(at).forEach(l => { for (let k = 1; k < l.length; k++) par[f(l[k])] = f(l[0]); });
+  const C = {}; it.forEach((o, i) => { (C[f(i)] = C[f(i)] || []).push(o); });
+  let T = Object.values(C).map(items => { const b = items.reduce((a, o) => [Math.min(a[0], o.b[0]), Math.min(a[1], o.b[1]), Math.max(a[2], o.b[2]), Math.max(a[3], o.b[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+    const w = b[2] - b[0], h = b[3] - b[1], s = Math.min(w, h), l = Math.max(w, h); if (s < .3 || s > .75 || l < .35 || l > .95 || l > 1.6 * s) return null;
+    const cv = items.filter(o => o.cv).length, st = items.filter(o => !o.cv).length; if (cv < 2 || st < 2) return null;
+    const cnt = {}; items.forEach(o => { [o.pts[0], o.pts[o.pts.length - 1]].forEach(p => { const k = key(p); cnt[k] = (cnt[k] || 0) + 1; }); });
+    if (Object.values(cnt).some(v => v < 2)) return null;
+    return { b, items, cv }; }).filter(Boolean);
+  T = T.filter(o => !T.some(q => q !== o && q.b[0] <= o.b[0] + .005 && q.b[1] <= o.b[1] + .005 && q.b[2] >= o.b[2] - .005 && q.b[3] >= o.b[3] - .005 && (q.b[2] - q.b[0]) * (q.b[3] - q.b[1]) > (o.b[2] - o.b[0]) * (o.b[3] - o.b[1])));
+  T.forEach(o => { o.drain = g.some(q => { if (q.k !== 'circle') return false; const d = Math.max(q.b[2] - q.b[0], q.b[3] - q.b[1]), cx = (q.b[0] + q.b[2]) / 2, cy = (q.b[1] + q.b[3]) / 2; return d > .02 && d <= .12 && cx > o.b[0] && cx < o.b[2] && cy > o.b[1] && cy < o.b[3]; }); });
+  return T; }
+/* 同じ大きさ（差5cm以内）の槽が横か縦に揃って並ぶ（すき間60cm以内でつながる）か
+   （sw.87：kaku_generation の KF_sameRow の写し。枠の判定は KF_counterFrame 側で行う） */
+export function KF_sameRow(a, b, all) { if (a === b) return true; const sz = o => [o.b[2] - o.b[0], o.b[3] - o.b[1]];
+  const ok = (p, q) => { const A = sz(p), B = sz(q); if (Math.abs(A[0] - B[0]) > .05 || Math.abs(A[1] - B[1]) > .05) return false;
+    const hor = Math.abs(p.b[1] - q.b[1]) < .03 && Math.abs(p.b[3] - q.b[3]) < .03, ver = Math.abs(p.b[0] - q.b[0]) < .03 && Math.abs(p.b[2] - q.b[2]) < .03;
+    const gap = hor ? Math.max(p.b[0], q.b[0]) - Math.min(p.b[2], q.b[2]) : ver ? Math.max(p.b[1], q.b[1]) - Math.min(p.b[3], q.b[3]) : Infinity; return gap >= -.01 && gap <= .6; };
+  const seen = new Set([a]), st = [a]; while (st.length) { const p = st.pop(); for (const q of all) if (!seen.has(q) && ok(p, q)) { if (q === b) return true; seen.add(q); st.push(q); } } return false; }
+/* カウンターの枠：2つ以上の鉢（槽）を両方とも跨ぐ連続した横線が上と下にあるか（sw.87）。
+ * 上の線は鉢の上面から 20cm 上まで、下の線は鉢の下面から 20cm 下までを探す。
+ * 線は y 方向に 3cm 以内で束ね、すき間 2cm 以内でつなげて1本の走りとし、
+ * その走りが鉢の両端（各 5cm の余白つき）を覆うこと。左右の辺は壁に接して
+ * 開いていることがあるため問わない。独立した洗面器が並ぶだけでは、鉢の縁の
+ * 間にすき間が残るため走りにならず、枠なしと判定する。
+ * 実測（三井屋の 1400×421・1300×421 カウンター）：上の走りは鉢の縁と枠の線が
+ * つながってでき、下の走りは枠の1本線または鉢の縁と枠の線のつながりでできる */
+export function KF_counterFrame(boxes, segs) {
+  if (!boxes || boxes.length < 2 || !segs || !segs.length) return false;
+  let ux0 = Infinity, ux1 = -Infinity, uy0 = Infinity, uy1 = -Infinity;
+  for (const b of boxes) { ux0 = Math.min(ux0, b[0]); ux1 = Math.max(ux1, b[2]); uy0 = Math.min(uy0, b[1]); uy1 = Math.max(uy1, b[3]); }
+  const lo = ux0 - 0.05, hi = ux1 + 0.05;
+  const runAt = (yLo, yHi) => {
+    const hs = [];
+    for (const s of segs) {
+      if (!s || s.length < 4) continue;
+      if (Math.abs(s[1] - s[3]) >= 0.005) continue;
+      const y = (s[1] + s[3]) / 2;
+      if (y < yLo || y > yHi) continue;
+      const x0 = Math.min(s[0], s[2]), x1 = Math.max(s[0], s[2]);
+      if (x1 - x0 < 0.03 || x1 < lo || x0 > hi) continue;
+      hs.push({ y, x0, x1 });
+    }
+    hs.sort((a, b) => a.y - b.y);
+    const test = c => {
+      if (!c || !c.length) return false;
+      const iv = c.map(h => [h.x0, h.x1]).sort((a, b) => a[0] - b[0]);
+      let cs = iv[0][0], ce = iv[0][1];
+      for (let i = 1; i < iv.length; i++) {
+        if (iv[i][0] <= ce + 0.02) ce = Math.max(ce, iv[i][1]);
+        else { if (cs <= lo && ce >= hi) return true; cs = iv[i][0]; ce = iv[i][1]; }
+      }
+      return cs <= lo && ce >= hi;
+    };
+    let cluster = null;
+    for (const h of hs) {
+      if (cluster && h.y - cluster[cluster.length - 1].y <= 0.03) cluster.push(h);
+      else { if (test(cluster)) return true; cluster = [h]; }
+    }
+    return test(cluster);
+  };
+  return runAt(uy1 - 0.06, uy1 + 0.20) && runAt(uy0 - 0.20, uy0 + 0.06);
+}
 /* 曲線のかたまり（鉢・便器の形）の外形。KF_bowls と同じつなぎ方で、85cm までの物
    （sw.51：kaku_generation から取り込み） */
 function KF_curveBoxes(g) { const C = g.filter(o => !o.circ && Math.max(o.b[2] - o.b[0], o.b[3] - o.b[1]) <= .85); if (!C.some(o => o.cv) || C.length > 3000) return [];

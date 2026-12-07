@@ -4866,7 +4866,7 @@ export function fixtureLabelCats(text) {
   const s = String(text || '').normalize('NFKC');
   if (!s) return null;
   if (/洗面所|洗面室|手洗室|手洗所|バスルーム/.test(s)) return null;
-  if (/(^|[^A-Za-z])SK([^A-Za-z]|$)/.test(s)) return ['流し・SK', '流し台'];
+  if (/(^|[^A-Za-z])SK([^A-Za-z]|$)/.test(s)) return ['掃除流し', '流し・SK', '流し台'];
   for (const [re, cats] of LABEL_RULES) if (re.test(s)) return cats;
   return null;
 }

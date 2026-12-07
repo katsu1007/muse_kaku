@@ -595,7 +595,8 @@ test('器具名の文字→種類の対応。部屋名の形と単独 WC は器�
   assert.deepEqual(fixtureLabelCats('大便器'), ['洋式大便器']);
   assert.deepEqual(fixtureLabelCats('洗面台'), ['洗面器']);
   assert.deepEqual(fixtureLabelCats('流し台'), ['流し・SK', '流し台']);
-  assert.deepEqual(fixtureLabelCats('SK'), ['流し・SK', '流し台']);
+  assert.deepEqual(fixtureLabelCats('SK'), ['掃除流し', '流し・SK', '流し台']);
+  assert.deepEqual(fixtureLabelCats('SK322(TOTO)'), ['掃除流し', '流し・SK', '流し台']);
   assert.equal(fixtureLabelCats('洗面所'), null);
   assert.equal(fixtureLabelCats('WC'), null);
   assert.equal(fixtureLabelCats('男子トイレ'), null);

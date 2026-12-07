@@ -179,10 +179,10 @@ const faucetBasin = (cx = -0.6, cy = 1.5) => ({ b: [cx - 0.2035, cy - 0.25, cx +
 const faucetVerdict = (extra = {}) => ({ verdict: 'hit', category: '洗面器', score: 0.938, faucet: true, ...extra });
 const runFb = (clusters, verdicts, over = {}) => promoteFixtures({ clusters, verdicts, zones: fbZones, faces: fbFaces, fixtures: [], ...over });
 
-test('水栓付き洗面器（女子トイレの面から0.6m）は counter に上がる', () => {
+test('水栓付き洗面器（女子トイレの面から0.6m）は手洗器（sink）に上がる（sw.87：単独の鉢はカウンターにしない）', () => {
   const out = runFb([faucetBasin()], [faucetVerdict()]);
   assert.equal(out.length, 1);
-  assert.equal(out[0].t, 'counter');
+  assert.equal(out[0].t, 'sink');
   assert.equal(out[0].category, '洗面器');
 });
 
@@ -215,10 +215,10 @@ test('水栓の印があっても「類似」に落とされた判定（素の�
   assert.equal(runFb([faucetBasin()], [v]).length, 0);
 });
 
-test('便所の名前のゾーンでも水栓付き洗面器は上がる（鍵の名前は広げた範囲）', () => {
+test('便所の名前のゾーンでも水栓付き洗面器は手洗器（sink）に上がる（鍵の名前は広げた範囲）', () => {
   const out = run([faucetBasin(1.5, 1.5)], [faucetVerdict()]);
   assert.equal(out.length, 1);
-  assert.equal(out[0].t, 'counter');
+  assert.equal(out[0].t, 'sink');
 });
 
 /* ---- kaku_generation からの移植（2026-12-01）：先に上げた箱も taken に入れる ---- */

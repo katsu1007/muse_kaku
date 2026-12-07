@@ -3,7 +3,7 @@
  * 実測（正しさの物差しの分析）から取った代表値。座標は m、箱は [x0,y0,x1,y1]。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { correctFixtureTypes, hasBathContext, countBowls, hasTankBand, hasBasinFace } from '../js/typefix.js';
+import { correctFixtureTypes, hasBathContext, countBowls, bowlFaces, hasCounterFrame, hasTankBand, hasBasinFace } from '../js/typefix.js';
 
 const fx = (t, w, h, x = 0, y = 0, extra = {}) => ({ t, b: [x, y, x + w, y + h], ...extra });
 const hit = category => ({ verdict: 'hit', category, score: 0.97 });
@@ -211,11 +211,106 @@ const face = (cx, cy, w, h, area) => ({ poly: [[cx - w / 2, cy - h / 2], [cx + w
 /* 三井屋 F3 の実測：1655×755 の箱に 500×321mm・0.160㎡ のボウル面が2枚 */
 const f3faces = [face(0.45, 0.38, 0.500, 0.321, 0.160), face(1.20, 0.38, 0.500, 0.321, 0.160)];
 
+/* 三井屋 F4 の枠の線（ボウルの上面から 0.145m 上・下面と同じ高さ）。テストの座標系
+ * （箱 [0,0,1.655,0.755]、ボウル面は y 0.2195〜0.5405）に置き直した物 */
+const f3frameSegs = [[0, 0.685, 1.655, 0.685], [0, 0.22, 1.655, 0.22]];
+
 test('ボウル2個：浴槽と言われた箱に同寸法のボウルが2個 → 洗面台に補正（三井屋 F3）', () => {
-  const r = run([fx('bath', 1.655, 0.755)], [near('浴槽')], { faces: f3faces });
+  const r = run([fx('bath', 1.655, 0.755)], [near('浴槽')], { faces: f3faces, segs: f3frameSegs });
   assert.equal(r[0].shown, 'counter');
   assert.equal(r[0].rule, 'bath-bowls');
   assert.equal(r[0].confirm, false);
+});
+
+test('ボウル2個：枠の線が無いと洗面台に変換せず要確認（sw.87）', () => {
+  const r = run([fx('bath', 1.655, 0.755)], [near('浴槽')], { faces: f3faces });
+  assert.equal(r[0].shown, null);
+  assert.equal(r[0].rule, 'bath-bowls-noframe');
+  assert.equal(r[0].confirm, true);
+});
+
+test('bowlFaces：countBowls と同じ面を返し、箱も持つ', () => {
+  const b = [0, 0, 1.655, 0.755];
+  assert.equal(bowlFaces(b, f3faces).length, 2);
+  assert.deepEqual(bowlFaces(b, f3faces)[0], [0.2, 0.2195, 0.7, 0.5405]);
+  assert.deepEqual(bowlFaces(b, []), []);
+  assert.deepEqual(bowlFaces(b, null), []);
+});
+
+test('hasCounterFrame：上下の線が2つのボウルを跨ぐと枠あり（三井屋 F4 の実測）', () => {
+  const bowls = [[0.945, -3.31, 1.445, -2.989], [1.745, -3.31, 2.245, -2.989]];
+  const segs = [[0.767, -2.844, 2.422, -2.844], [0.767, -2.864, 2.422, -2.864],
+    [0.767, -3.294, 0.92, -3.294], [0.92, -3.31, 1.47, -3.31], [1.47, -3.294, 1.72, -3.294], [1.72, -3.31, 2.27, -3.31], [2.27, -3.294, 2.422, -3.294]];
+  assert.equal(hasCounterFrame(bowls, segs), true);
+});
+
+test('hasCounterFrame：鉢の縁だけ（間にすき間）では枠なし', () => {
+  const bowls = [[0.945, -3.31, 1.445, -2.989], [1.745, -3.31, 2.245, -2.989]];
+  const rims = [[0.945, -2.989, 1.445, -2.989], [1.745, -2.989, 2.245, -2.989],
+    [0.945, -3.31, 1.445, -3.31], [1.745, -3.31, 2.245, -3.31]];
+  assert.equal(hasCounterFrame(bowls, rims), false);
+  assert.equal(hasCounterFrame(bowls, []), false);
+  assert.equal(hasCounterFrame(bowls, null), false);
+  assert.equal(hasCounterFrame([bowls[0]], [[0.767, -2.844, 2.422, -2.844]]), false);
+});
+
+/* ===== ルール21 1つの洗面器を洗面台にしない（sw.87） ===== */
+
+test('洗面器1つ：洗面台と言われたが辞書は洗面器・長さ753mm・ボウル1つ → 手洗器（三井屋 F14）', () => {
+  const r = run([fx('counter', 0.753, 0.500)], [hit('洗面器')], { faces: [face(0.3765, 0.25, 0.500, 0.321, 0.160)] });
+  assert.equal(r[0].shown, 'sink');
+  assert.equal(r[0].rule, 'single-basin');
+  assert.equal(r[0].confirm, false);
+});
+
+test('洗面器1つ：長さが 900mm を超える物は触らない', () => {
+  const r = run([fx('counter', 1.200, 0.480)], [hit('洗面器')], { faces: [face(0.6, 0.24, 0.500, 0.321, 0.160)] });
+  assert.equal(r[0], null);
+});
+
+test('洗面器1つ：辞書が確定でない物は触らない', () => {
+  const r = run([fx('counter', 0.753, 0.500)], [near('洗面器')], { faces: [face(0.3765, 0.25, 0.500, 0.321, 0.160)] });
+  assert.equal(r[0], null);
+});
+
+test('洗面器1つ：ボウルが2つある物は触らない（カウンターのまま）', () => {
+  const faces = [face(0.22, 0.25, 0.340, 0.340, 0.116), face(0.53, 0.25, 0.340, 0.340, 0.116)];
+  const r = run([fx('counter', 0.753, 0.500)], [hit('洗面器')], { faces });
+  assert.equal(r[0], null);
+});
+
+test('洗面器1つ：ボウル面が1つも無い物は触らない（形の証拠が無い）', () => {
+  const r = run([fx('counter', 0.753, 0.500)], [hit('洗面器')], { faces: [face(0.3765, 0.25, 0.200, 0.200, 0.040)] });
+  assert.equal(r[0], null);
+});
+
+test('洗面器1つ：面が無い図面では発火しない', () => {
+  const r = run([fx('counter', 0.753, 0.500)], [hit('洗面器')]);
+  assert.equal(r[0], null);
+});
+
+test('洗面器1つ：形で決まった物（how 付き）は触らない', () => {
+  const r = run([fx('counter', 0.753, 0.500, 0, 0, { how: 'bowlrow' })], [hit('洗面器')], { faces: [face(0.3765, 0.25, 0.500, 0.321, 0.160)] });
+  assert.equal(r[0], null);
+});
+
+/* ===== ルール22 表・表題欄・記事の範囲の中の器具（sw.87） ===== */
+
+test('表題欄：範囲の中の器具は器具ではない物として外す（三井屋 F0）', () => {
+  const r = run([fx('counter', 1.083, 0.540)], [near('机・デスク')], { titleFlags: [true] });
+  assert.equal(r[0].shown, 'other');
+  assert.equal(r[0].rule, 'title-region');
+  assert.equal(r[0].confirm, false);
+});
+
+test('表題欄：範囲の外の器具は触らない', () => {
+  const r = run([fx('counter', 1.083, 0.540)], [near('机・デスク')], { titleFlags: [false] });
+  assert.equal(r[0], null);
+});
+
+test('表題欄：印が無い図面では発火しない', () => {
+  const r = run([fx('counter', 1.083, 0.540)], [near('机・デスク')]);
+  assert.equal(r[0], null);
 });
 
 test('ボウル2個：ボウルが1個だけの浴槽は触らない（真の浴槽）', () => {

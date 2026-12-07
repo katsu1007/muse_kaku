@@ -2,7 +2,7 @@
  * 外して消えた器具を、アプリ側で拾い直す。読み取り（エンジン）の器具が優先で、二重に数えない */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rescueFixtures, mergeFixtures, rescueLayers } from '../js/fixrescue.js';
+import { rescueFixtures, mergeFixtures, rescueLayers, KF_tubs, KF_sameRow, KF_counterFrame } from '../js/fixrescue.js';
 
 /* 便器の形（タンク＋楕円の鉢）を KE の図形（mm）で作る。置き場所は原点、大きさ 390×700mm */
 const toiletEnts = (ly, dx = 0, dy = 0) => {
@@ -134,4 +134,64 @@ test('和便器のそばのロータンク（三角）は数えない。単独�
   const alone = rescueFixtures([...wallEnts('MIX'), doorArc('MIX'), ...lowTankEnts('MIX')], planTank(), 0, []);
   assert.equal(alone.length, 1);
   assert.equal(alone[0].t, 'sink');
+});
+
+/* ===== sw.87：角の丸い四角の槽（KF_tubs／KF_sameRow／KF_counterFrame） ===== */
+/* 550×420mm の角丸の槽（角 R40mm）を、直線4本＋角の円弧4本で作る（m 単位）。
+ * 直線の端と円弧の端は同じ点でつながる */
+const tubItem = (pts, cv, k) => {
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  return { pts, b: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], cv, k, circ: false };
+};
+const tubItems = (dx = 0) => {
+  const s = p => [p[0] + dx, p[1]];
+  return [
+    tubItem([s([0.04, 0.42]), s([0.51, 0.42])], 0, 'line'),
+    tubItem([s([0.04, 0]), s([0.51, 0])], 0, 'line'),
+    tubItem([s([0, 0.04]), s([0, 0.38])], 0, 'line'),
+    tubItem([s([0.55, 0.04]), s([0.55, 0.38])], 0, 'line'),
+    tubItem([s([0.04, 0.42]), s([0.0247, 0.417]), s([0.0117, 0.4083]), s([0.003, 0.3953]), s([0, 0.38])], 3, 'poly'),
+    tubItem([s([0.55, 0.38]), s([0.547, 0.3953]), s([0.5383, 0.4083]), s([0.5253, 0.417]), s([0.51, 0.42])], 3, 'poly'),
+    tubItem([s([0, 0.04]), s([0.003, 0.0247]), s([0.0117, 0.0117]), s([0.0247, 0.003]), s([0.04, 0])], 3, 'poly'),
+    tubItem([s([0.51, 0]), s([0.5253, 0.003]), s([0.5383, 0.0117]), s([0.547, 0.0247]), s([0.55, 0.04])], 3, 'poly'),
+  ];
+};
+const drain60 = (cx, cy) => ({ k: 'circle', b: [cx - 0.03, cy - 0.03, cx + 0.03, cy + 0.03] });
+
+test('KF_tubs：角丸の槽2つを取り出し、排水口の丸がある物だけ drain が付く', () => {
+  const g = [...tubItems(0), ...tubItems(0.85), drain60(0.27, 0.21)];
+  const tb = KF_tubs(g);
+  assert.equal(tb.length, 2);
+  assert.deepEqual(tb[0].b, [0, 0, 0.55, 0.42]);
+  assert.deepEqual(tb[1].b, [0.85, 0, 1.4, 0.42]);
+  assert.equal(tb[0].drain, true);
+  assert.equal(tb[1].drain, false);
+});
+
+test('KF_tubs：大きすぎる槽は取らない（1辺 0.95m 超）', () => {
+  const big = tubItems(0).map(o => ({ ...o, pts: o.pts.map(p => [p[0] * 2, p[1] * 2]), b: o.b.map(v => v * 2) }));
+  assert.deepEqual(KF_tubs(big), []);
+});
+
+test('KF_sameRow：同じ大きさで揃って並び、すき間 30cm なら同じ列', () => {
+  const tb = KF_tubs([...tubItems(0), ...tubItems(0.85)]);
+  assert.equal(KF_sameRow(tb[0], tb[1], tb), true);
+  assert.equal(KF_sameRow(tb[0], tb[0], tb), true);
+});
+
+test('KF_sameRow：すき間が 60cm を超えると同じ列ではない', () => {
+  const tb = KF_tubs([...tubItems(0), ...tubItems(1.2)]);
+  assert.equal(tb.length, 2);
+  assert.equal(KF_sameRow(tb[0], tb[1], tb), false);
+});
+
+test('KF_counterFrame：上下の枠の線が2つの槽を跨ぐと枠あり、鉢の縁だけでは枠なし', () => {
+  const tb = KF_tubs([...tubItems(0), ...tubItems(0.85)]);
+  const boxes = tb.map(t => t.b);
+  const frame = [[-0.1, 0.5, 1.5, 0.5], [-0.1, -0.05, 1.5, -0.05]];
+  assert.equal(KF_counterFrame(boxes, frame), true);
+  const rims = [[0.04, 0.42, 0.51, 0.42], [0.89, 0.42, 1.36, 0.42], [0.04, 0, 0.51, 0], [0.89, 0, 1.36, 0]];
+  assert.equal(KF_counterFrame(boxes, rims), false);
+  assert.equal(KF_counterFrame(boxes, []), false);
+  assert.equal(KF_counterFrame([boxes[0]], frame), false);
 });
