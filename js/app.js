@@ -7,6 +7,7 @@ import { normCodes } from './hinban.js';
 import { builtinCatalog, mergeCatalog } from './hinbancat.js';
 import { BUILTIN_ITEMS, CATEGORIES } from './master-data.js';
 import { icon, esc, toast, showError, $ } from './ui.js';
+import { restoreOrder } from './bulkdel.js';
 
 export const APP_VERSION = '2.0.0';
 export const APP_DATE = '2026-11-12';
@@ -244,6 +245,13 @@ export async function removeProject(p) {
 export async function restoreProject(p) {
   state.projects.unshift(p);
   await store.putProject(p);
+}
+/* まとめて削除・まとめて復元：1件ずつの作りをそのまま使う。復元は逆順で戻すと並びが元通りになる */
+export async function removeProjects(ps) {
+  for (const p of ps) await removeProject(p);
+}
+export async function restoreProjects(ps) {
+  for (const p of restoreOrder(ps)) await restoreProject(p);
 }
 
 export async function reload() {

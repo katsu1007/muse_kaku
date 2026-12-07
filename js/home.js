@@ -1,8 +1,9 @@
 /* ホームと案件一覧 */
-import { state, registerView, setTop, go, newProject, opts, render, touch, removeProject, restoreProject } from './app.js';
+import { state, registerView, setTop, go, newProject, opts, render, touch, removeProject, restoreProject, removeProjects, restoreProjects } from './app.js';
 import { duplicate } from './project.js';
 import { totals, check } from './calc.js';
-import { icon, esc, yen, pct, when, toast, modal, $ } from './ui.js';
+import { icon, esc, yen, pct, when, toast, modal, ask, $ } from './ui.js';
+import { bulkDeleteText } from './bulkdel.js';
 import { showIntro, showNotice } from './pages.js';
 
 export const STATUS = { draft: ['見積中', 'acc'], sent: ['提出済', 'info'], won: ['受注', 'ok'], lost: ['失注', ''] };
@@ -13,13 +14,15 @@ function summary(p) {
   return { t, errors: c.filter(x => x.level === 'error').length, warns: c.filter(x => x.level === 'warn').length };
 }
 
-function rowsHtml(list) {
+/* sel を渡すと先頭に選ぶための印を出す（まとめて削除の時だけ。印は見た目だけで、行を押して選ぶ） */
+function rowsHtml(list, sel) {
   if (!list.length) return '';
   return list.map(p => {
     const s = summary(p);
     const [lab, cls] = STATUS[p.status] || STATUS.draft;
     const g = Math.max(0, Math.min(100, s.t.grossPct));
     return `<tr class="click" data-open="${esc(p.id)}">
+      ${sel ? `<td><input type="checkbox" tabindex="-1" style="pointer-events:none;width:20px;height:20px" ${sel.has(p.id) ? 'checked' : ''} aria-label="選ぶ"></td>` : ''}
       <td class="pname"><b>${esc(p.name || '名前のない案件')}</b><small>${esc(p.customer || 'お客様 未入力')}${p.address ? '・' + esc(p.address) : ''}</small></td>
       <td class="r money"><b>${yen(s.t.grand)}</b><small class="show-m small muted">${s.t.net > 0 ? '粗利 ' + pct(s.t.grossPct) : ''}</small></td>
       <td class="hide-m"><div class="row" style="gap:8px;flex-wrap:nowrap"><div class="bar" style="width:70px"><i style="width:${g}%;${s.t.grossPct < 15 ? 'background:var(--warn)' : ''}"></i></div><span class="small num">${s.t.net > 0 ? pct(s.t.grossPct) : '—'}</span></div></td>
@@ -28,20 +31,21 @@ function rowsHtml(list) {
     </tr>`;
   }).join('');
 }
-const table = list => `<div class="tablewrap"><table class="list cards">
-  <thead><tr><th>案件・お客様</th><th class="r">金額（税込）</th><th class="hide-m">粗利率</th><th>状態</th><th class="hide-m">更新</th></tr></thead>
-  <tbody>${rowsHtml(list)}</tbody></table></div>`;
+const table = (list, sel) => `<div class="tablewrap"><table class="list cards">
+  <thead><tr>${sel ? '<th style="width:34px"><input type="checkbox" id="selAll" style="width:20px;height:20px" aria-label="すべて選ぶ"></th>' : ''}<th>案件・お客様</th><th class="r">金額（税込）</th><th class="hide-m">粗利率</th><th>状態</th><th class="hide-m">更新</th></tr></thead>
+  <tbody>${rowsHtml(list, sel)}</tbody></table></div>`;
 
-/* 案件の行：タップで開く。長押し（パソコンは右クリック）で 開く・複製・状態を変える・削除 */
-function bindOpen(el) {
+/* 案件の行：タップで開く。長押し（パソコンは右クリック）で 開く・複製・状態を変える・削除。
+ * selApi を渡すと、選ぶ時は行を押すと選ぶ・外すになり、長押しのメニューは出ない */
+function bindOpen(el, selApi) {
   el.querySelectorAll('[data-open]').forEach(tr => {
     let t = null, longed = false, sx = 0, sy = 0;
     const id = tr.dataset.open;
-    tr.addEventListener('pointerdown', e => { longed = false; sx = e.clientX; sy = e.clientY; clearTimeout(t); t = setTimeout(() => { longed = true; if (navigator.vibrate) navigator.vibrate(15); rowMenu(id); }, 500); });
+    tr.addEventListener('pointerdown', e => { if (selApi && selApi.isSel()) return; longed = false; sx = e.clientX; sy = e.clientY; clearTimeout(t); t = setTimeout(() => { longed = true; if (navigator.vibrate) navigator.vibrate(15); rowMenu(id); }, 500); });
     tr.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) clearTimeout(t); });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach(k => tr.addEventListener(k, () => clearTimeout(t)));
-    tr.addEventListener('contextmenu', e => { e.preventDefault(); clearTimeout(t); if (!longed) rowMenu(id); longed = true; });
-    tr.onclick = () => { if (longed) { longed = false; return; } go('#/p/' + encodeURIComponent(id) + '/1'); };
+    tr.addEventListener('contextmenu', e => { e.preventDefault(); if (selApi && selApi.isSel()) return; clearTimeout(t); if (!longed) rowMenu(id); longed = true; });
+    tr.onclick = () => { if (selApi && selApi.isSel()) { selApi.toggle(id); return; } if (longed) { longed = false; return; } go('#/p/' + encodeURIComponent(id) + '/1'); };
   });
 }
 function rowMenu(id) {
@@ -136,6 +140,22 @@ registerView('home', async el => {
 registerView('projects', async el => {
   setTop('案件');
   const st = state.listFilter || (state.listFilter = { q: '', status: 'all', sort: 'new' });
+  /* まとめて削除：選ぶ時は行を押して選ぶ。選んだ案件は絞り込みを変えても残る */
+  let selMode = false; const sel = new Set();
+  const selApi = { isSel: () => selMode, toggle: id => { if (sel.has(id)) sel.delete(id); else sel.add(id); draw(); } };
+  async function bulkDel() {
+    const ps = state.projects.filter(p => sel.has(p.id));
+    if (!ps.length) return;
+    const ok = await ask('まとめて削除しますか', bulkDeleteText(ps), { ok: '削除する', danger: true });
+    if (!ok) return;
+    const openId = state.route.name === 'project' ? state.route.id : null;
+    await removeProjects(ps);
+    const hitOpen = openId && ps.some(p => p.id === openId);
+    selMode = false; sel.clear();
+    render();
+    if (hitOpen) go('#/home');
+    toast(`${ps.length}件の案件を削除しました`, { action: '元に戻す', ms: 6000, onAction: async () => { await restoreProjects(ps); render(); } });
+  }
   const draw = () => {
     const q = st.q.trim().toLowerCase();
     const stOk = p => st.status === 'all' ? true
@@ -148,16 +168,28 @@ registerView('projects', async el => {
     if (st.sort === 'name') list = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ja'));
     if (st.sort === 'amt') list = [...list].sort((a, b) => totals(b, opts()).grand - totals(a, opts()).grand);
     if (st.sort === 'gross') list = [...list].sort((a, b) => { const ta = totals(a, opts()), tb = totals(b, opts()); return (ta.net > 0 ? ta.grossPct : 999) - (tb.net > 0 ? tb.grossPct : 999); });
-    $('#plist').innerHTML = (st.status !== 'all' || st.sort !== 'new' ? `<div class="row small muted" style="padding:6px 10px">${{ open: '見積中・提出済の案件', err: '確認が必要な所がある案件', draft: '見積中の案件', sent: '提出済の案件', won: '受注の案件', lost: '失注の案件' }[st.status] || 'すべての案件'}${st.sort === 'gross' ? '（粗利率が低い順）' : ''}：${list.length} 件<span class="spacer"></span><button class="btn sm ghost" id="clr">条件を外す</button></div>` : '') +
-      (list.length ? table(list) : `<div class="empty"><b>${state.projects.length ? '当てはまる案件がありません' : 'まだ案件がありません'}</b></div>`);
+    const selSet = selMode ? sel : null;
+    const selBar = selMode ? `<div class="row" style="padding:6px 10px"><b>${sel.size}件選んでいます</b><span class="spacer"></span><button class="btn danger" id="bulkDel" ${sel.size ? '' : 'disabled'}>まとめて削除</button><button class="btn ghost" id="selCancel">選ぶのをやめる</button></div>` : '';
+    $('#plist').innerHTML = (st.status !== 'all' || st.sort !== 'new' ? `<div class="row small muted" style="padding:6px 10px">${{ open: '見積中・提出済の案件', err: '確認が必要な所がある案件', draft: '見積中の案件', sent: '提出済の案件', won: '受注の案件', lost: '失注の案件' }[st.status] || 'すべての案件'}${st.sort === 'gross' ? '（粗利率が低い順）' : ''}：${list.length} 件<span class="spacer"></span><button class="btn sm ghost" id="clr">条件を外す</button></div>` : '') + selBar +
+      (list.length ? table(list, selSet) : `<div class="empty"><b>${state.projects.length ? '当てはまる案件がありません' : 'まだ案件がありません'}</b></div>`);
     const c = $('#clr'); if (c) c.onclick = () => { st.status = 'all'; st.sort = 'new'; render(); };
-    bindOpen($('#plist'));
+    const sb = $('#selBtn'); if (sb) sb.textContent = selMode ? '選ぶのをやめる' : '選ぶ';
+    const sa = $('#selAll');
+    if (sa) {
+      sa.checked = list.length > 0 && list.every(p => sel.has(p.id));
+      sa.indeterminate = list.some(p => sel.has(p.id)) && !sa.checked;
+      sa.onclick = () => { if (sa.checked) list.forEach(p => sel.add(p.id)); else list.forEach(p => sel.delete(p.id)); draw(); };
+    }
+    const bd = $('#bulkDel'); if (bd) bd.onclick = bulkDel;
+    const sc = $('#selCancel'); if (sc) sc.onclick = () => { selMode = false; sel.clear(); draw(); };
+    bindOpen($('#plist'), selApi);
   };
   el.innerHTML = `
     <div class="row" style="margin-bottom:14px">
       <div class="unitwrap" style="flex:1;min-width:220px"><input class="in" id="q" type="search" placeholder="案件名・お客様・住所・番号で探す" value="${esc(st.q)}" enterkeyhint="search"><span>${icon('search')}</span></div>
       <select class="in" id="fs" style="width:auto"><option value="all">すべての状態</option><option value="open" ${st.status === 'open' ? 'selected' : ''}>見積中・提出済</option>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}" ${st.status === k ? 'selected' : ''}>${l}</option>`).join('')}<option value="err" ${st.status === 'err' ? 'selected' : ''}>確認が必要な案件</option></select>
       <select class="in" id="so" style="width:auto"><option value="new">更新が新しい順</option><option value="old" ${st.sort === 'old' ? 'selected' : ''}>更新が古い順</option><option value="name" ${st.sort === 'name' ? 'selected' : ''}>案件名の順</option><option value="amt" ${st.sort === 'amt' ? 'selected' : ''}>金額が高い順</option><option value="gross" ${st.sort === 'gross' ? 'selected' : ''}>粗利率が低い順</option></select>
+      <button class="btn" id="selBtn">選ぶ</button>
       <button class="btn primary" id="newBtn">${icon('plus')}新しい見積もり</button>
     </div>
     <div class="card" style="padding:8px" id="plist"></div>`;
@@ -165,5 +197,6 @@ registerView('projects', async el => {
   $('#fs').onchange = e => { st.status = e.target.value; draw(); };
   $('#so').onchange = e => { st.sort = e.target.value; draw(); };
   $('#newBtn').onclick = create;
+  $('#selBtn').onclick = () => { selMode = !selMode; if (!selMode) sel.clear(); draw(); };
   draw();
 });
