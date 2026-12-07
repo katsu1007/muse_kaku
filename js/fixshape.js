@@ -65,9 +65,12 @@ const cellKey = (x, y, c) => Math.floor(x / c) + ':' + Math.floor(y / c);
 /* segs: [[x1,y1,x2,y2], ...]（m）。器具の輪郭は、線のグループのON/OFFに関係なく
  * 図面の全線を渡すのが望ましい（器具レイヤーは区画探しのグループから外れて
  * いることがあり、plan.segs だけでは輪郭が無い図面がある。js/legacy.js の allSegs）。
- * 戻り値: { featuresFor(b), outlineFor(b) } — b は器具の外形 [x0,y0,x1,y1]（m）。
+ * 戻り値: { featuresFor(b), outlineFor(b), toiletInnerShape(b) } — b は器具の外形 [x0,y0,x1,y1]（m）。
  * outlineFor は受理した集まり（本体）の線そのものを返す（型の伝播
- * js/fixpropagate.js が輪郭同士の照合に使う）。受理できなければ null */
+ * js/fixpropagate.js が輪郭同士の照合に使う）。受理できなければ null。
+ * toiletInnerShape は箱の中の便器の内形（2026-12-07・ジェイテクト浴槽11件）：
+ * 箱から45mm以上内側の線で作る閉じた集まりのうち最大の物を返す。
+ * pickComponent を通さないので、箱が便所ブース全体でも中の便器を見つけられる */
 export function createShapeIndex(segs) {
   const S = (segs || []).filter(s => s && s.length >= 4 && (Math.abs(s[2] - s[0]) > 1e-9 || Math.abs(s[3] - s[1]) > 1e-9));
   const n = S.length;
@@ -213,6 +216,61 @@ export function createShapeIndex(segs) {
     return { c: best.c, tier: best.tier, pool };
   }
 
+  /* 箱の内側にある線のうち、端点がほぼ全部つながる閉じた集まりを、大きい順に
+   * 返す。inner は S の添字の配列。featuresFor の内側の閉曲線（innerShapes）と、
+   * toiletInnerShape（箱の中の便器の内形）で共有する。集まりの決め方は従来の
+   * innerInfo と同一（6本以上・端点のつながり割合 0.9 以上・両辺 80mm 以上） */
+  function closedInnerShapes(inner) {
+    if (inner.length < 6) return [];
+    const par2 = new Int32Array(inner.length);
+    for (let j = 0; j < inner.length; j++) par2[j] = j;
+    const find2 = a => { while (par2[a] !== a) { par2[a] = par2[par2[a]]; a = par2[a]; } return a; };
+    const pairedIn = new Set();
+    const grid = new Map();
+    inner.forEach((segIdx, j) => {
+      const s = S[segIdx];
+      [[s[0], s[1], 0], [s[2], s[3], 1]].forEach(([x, y, e]) => {
+        const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+        for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+          const arr = grid.get(gx + ':' + gy); if (!arr) continue;
+          for (const o of arr) {
+            const dx = o.x - x, dy = o.y - y;
+            if (dx * dx + dy * dy <= TOL * TOL) {
+              const ra = find2(j), rb = find2(o.j); if (ra !== rb) par2[ra] = rb;
+              pairedIn.add(j * 2 + e); pairedIn.add(o.j * 2 + o.e);
+            }
+          }
+        }
+        const k = cellKey(x, y, CELL);
+        let arr = grid.get(k); if (!arr) { arr = []; grid.set(k, arr); }
+        arr.push({ x, y, j, e });
+      });
+    });
+    const subs = new Map();
+    inner.forEach((segIdx, j) => { const r = find2(j); if (!subs.has(r)) subs.set(r, []); subs.get(r).push(j); });
+    const shapes = [];
+    for (const js of subs.values()) {
+      if (js.length < 6) continue;
+      let pr = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, sl = 0, tl = 0;
+      for (const j of js) {
+        if (pairedIn.has(j * 2)) pr++;
+        if (pairedIn.has(j * 2 + 1)) pr++;
+        const s = S[inner[j]];
+        x0 = Math.min(x0, s[0], s[2]); x1 = Math.max(x1, s[0], s[2]);
+        y0 = Math.min(y0, s[1], s[3]); y1 = Math.max(y1, s[1], s[3]);
+        const L = segLen[inner[j]]; tl += L; if (L < SHORT_SEG) sl += L;
+      }
+      if (pr / (js.length * 2) < 0.9) continue;
+      const w2 = x1 - x0, h2 = y1 - y0;
+      if (w2 >= 0.08 && h2 >= 0.08) shapes.push({
+        short: Math.round(Math.min(w2, h2) * 1000), long: Math.round(Math.max(w2, h2) * 1000),
+        arcShare: tl > 0 ? Math.round(sl / tl * 100) / 100 : 0, n: js.length,
+      });
+    }
+    shapes.sort((a, b2) => (b2.short * b2.long) - (a.short * a.long));
+    return shapes;
+  }
+
   function featuresFor(b) {
     const pk = pickComponent(b); if (!pk) return null;
     const pool = pk.pool;
@@ -269,53 +327,7 @@ export function createShapeIndex(segs) {
         return s[0] >= c.x0 + M && s[0] <= c.x1 - M && s[2] >= c.x0 + M && s[2] <= c.x1 - M &&
                s[1] >= c.y0 + M && s[1] <= c.y1 - M && s[3] >= c.y0 + M && s[3] <= c.y1 - M;
       });
-      if (inner.length < 6) return { closed: false, shapes: [] };
-      const par2 = new Int32Array(inner.length);
-      for (let j = 0; j < inner.length; j++) par2[j] = j;
-      const find2 = a => { while (par2[a] !== a) { par2[a] = par2[par2[a]]; a = par2[a]; } return a; };
-      const pairedIn = new Set();
-      const grid = new Map();
-      inner.forEach((segIdx, j) => {
-        const s = S[segIdx];
-        [[s[0], s[1], 0], [s[2], s[3], 1]].forEach(([x, y, e]) => {
-          const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
-          for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
-            const arr = grid.get(gx + ':' + gy); if (!arr) continue;
-            for (const o of arr) {
-              const dx = o.x - x, dy = o.y - y;
-              if (dx * dx + dy * dy <= TOL * TOL) {
-                const ra = find2(j), rb = find2(o.j); if (ra !== rb) par2[ra] = rb;
-                pairedIn.add(j * 2 + e); pairedIn.add(o.j * 2 + o.e);
-              }
-            }
-          }
-          const k = cellKey(x, y, CELL);
-          let arr = grid.get(k); if (!arr) { arr = []; grid.set(k, arr); }
-          arr.push({ x, y, j, e });
-        });
-      });
-      const subs = new Map();
-      inner.forEach((segIdx, j) => { const r = find2(j); if (!subs.has(r)) subs.set(r, []); subs.get(r).push(j); });
-      const shapes = [];
-      for (const js of subs.values()) {
-        if (js.length < 6) continue;
-        let pr = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, sl = 0, tl = 0;
-        for (const j of js) {
-          if (pairedIn.has(j * 2)) pr++;
-          if (pairedIn.has(j * 2 + 1)) pr++;
-          const s = S[inner[j]];
-          x0 = Math.min(x0, s[0], s[2]); x1 = Math.max(x1, s[0], s[2]);
-          y0 = Math.min(y0, s[1], s[3]); y1 = Math.max(y1, s[1], s[3]);
-          const L = segLen[inner[j]]; tl += L; if (L < SHORT_SEG) sl += L;
-        }
-        if (pr / (js.length * 2) < 0.9) continue;
-        const w2 = x1 - x0, h2 = y1 - y0;
-        if (w2 >= 0.08 && h2 >= 0.08) shapes.push({
-          short: Math.round(Math.min(w2, h2) * 1000), long: Math.round(Math.max(w2, h2) * 1000),
-          arcShare: tl > 0 ? Math.round(sl / tl * 100) / 100 : 0, n: js.length,
-        });
-      }
-      shapes.sort((a, b2) => (b2.short * b2.long) - (a.short * a.long));
+      const shapes = closedInnerShapes(inner);
       return { closed: shapes.length > 0, shapes };
     })();
     const innerClosed = innerInfo.closed;
@@ -339,6 +351,33 @@ export function createShapeIndex(segs) {
     };
   }
 
+  /* 箱の中の便器の内形（2026-12-07・ジェイテクト浴槽11件）：
+   * 箱から45mm以上内側の線で作る閉じた集まりのうち最大の物を返す。
+   * 浴槽と誤読された便所ブースでは、中の洋便器（458×702mm・弧率0.63）が
+   * 1個の閉じた集まりになる（タンクの上部は箱の縁から45mm以内で切れるため、
+   * 便器全体の 459×796mm より少し短く測れる）。本物の浴槽では中の縁
+   * （610×1372〜1560mm・弧率0.23〜0.26、Innerscene CC0・nasji-tub 実測）が
+   * 返るので、typefix 側の帯（短辺400〜520・長辺550〜900・弧率0.45以上）で
+   * 切り分けられる。
+   * pickComponent を通さない（ブースの矩形がはみ出して受理されなくても
+   * 中の便器は見える。11件中3件は featuresFor が null だったが、こちらは
+   * 11件全部で便器の内形を返す）。箱の中に閉じた集まりが無ければ null */
+  function toiletInnerShape(b) {
+    if (!b || b.length < 4) return null;
+    const bx0 = Math.min(b[0], b[2]), bx1 = Math.max(b[0], b[2]);
+    const by0 = Math.min(b[1], b[3]), by1 = Math.max(b[1], b[3]);
+    if (!((bx1 - bx0) > 0.05) || !((by1 - by0) > 0.05)) return null;
+    const M = 0.045;
+    const inner = inRange(bx0 - POOL_EXPAND, by0 - POOL_EXPAND, bx1 + POOL_EXPAND, by1 + POOL_EXPAND)
+      .filter(i => {
+        const s = S[i];
+        return s[0] >= bx0 + M && s[0] <= bx1 - M && s[2] >= bx0 + M && s[2] <= bx1 - M &&
+               s[1] >= by0 + M && s[1] <= by1 - M && s[3] >= by0 + M && s[3] <= by1 - M;
+      });
+    const shapes = closedInnerShapes(inner);
+    return shapes.length ? shapes[0] : null;
+  }
+
   /* 受理した集まり（本体）の線そのもの。型の伝播（js/fixpropagate.js）が
    * 輪郭同士を照合するために使う。受理できなければ null */
   function outlineFor(b) {
@@ -346,5 +385,5 @@ export function createShapeIndex(segs) {
     return pk.c.segs.map(i => S[i].slice());
   }
 
-  return { featuresFor, outlineFor };
+  return { featuresFor, outlineFor, toiletInnerShape };
 }

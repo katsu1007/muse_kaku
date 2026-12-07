@@ -559,3 +559,31 @@ test('ルール20：形が確定でない物には付けない', () => {
   const r = run(F, [near('洗面器')], { words: [{ t: '小便器', x: 0.25, y: 0.9 }] });
   assert.equal(r[0], null);
 });
+
+/* ===== ルール23 浴槽の箱の中の便器（2026-12-07・ジェイテクト浴槽11件） ===== */
+
+test('ルール23：浴槽と言われた箱の中に便器の内形（458×702・弧率0.63）→ 洋便器に補正', () => {
+  const F = [fx('bath', 0.86, 1.41, 0, 0, { sf: { innerShape: { short: 458, long: 702, arcShare: 0.63, n: 740 } } })];
+  const r = run(F, [hit('ソファ')]);
+  assert.equal(r[0].shown, 'toilet');
+  assert.equal(r[0].rule, 'bath-inner-toilet');
+  assert.equal(r[0].confirm, false);
+});
+
+test('ルール23：本物の浴槽の縁（610×1560・弧率0.23）には火を付けない', () => {
+  const F = [fx('bath', 1.7, 0.75, 0, 0, { sf: { innerShape: { short: 610, long: 1560, arcShare: 0.23, n: 36 } } })];
+  const r = run(F, [near('浴槽')]);
+  assert.equal(r[0], null);
+});
+
+test('ルール23：内形が無ければ火を付けない', () => {
+  const F = [fx('bath', 0.86, 1.41, 0, 0)];
+  const r = run(F, [hit('ソファ')]);
+  assert.ok(!r[0] || r[0].rule !== 'bath-inner-toilet');
+});
+
+test('ルール23：弧率が低い内形（0.30）には火を付けない（小さい浴槽の縁の守り）', () => {
+  const F = [fx('bath', 1.0, 0.6, 0, 0, { sf: { innerShape: { short: 460, long: 860, arcShare: 0.30, n: 8 } } })];
+  const r = run(F, [near('浴槽')]);
+  assert.ok(!r[0] || r[0].rule !== 'bath-inner-toilet');
+});

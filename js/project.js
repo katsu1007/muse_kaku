@@ -2000,7 +2000,7 @@ function stepRooms(ctx) {
         if (cad) { try {
           const pool = (res.allSegs && res.allSegs.length) ? res.allSegs : [...(res.plan.segs || []), ...(res.plan.dsegs || [])];
           const sidx = createShapeIndex(pool);
-          allFixtures.forEach(x => { if (!x || !x.b) return; const f = sidx.featuresFor(x.b); if (f) x.sf = { short: f.short, long: f.long, arcShare: f.arcShare, closed: f.closed, innerClosed: f.innerClosed, dividers: f.dividers, tankBand: f.tankBand != null ? f.tankBand : null }; });
+          allFixtures.forEach(x => { if (!x || !x.b) return; const f = sidx.featuresFor(x.b); if (f) x.sf = { short: f.short, long: f.long, arcShare: f.arcShare, closed: f.closed, innerClosed: f.innerClosed, dividers: f.dividers, tankBand: f.tankBand != null ? f.tankBand : null }; /* 浴槽型だけ、箱の中の便器の内形も付ける（sw.89・ジェイテクト浴槽11件。箱が便所ブース全体でも中の便器を見つける。featuresFor が null の物にも付く） */ if (x.t === 'bath') { try { const ish = sidx.toiletInnerShape(x.b); if (ish) { if (!x.sf) x.sf = {}; x.sf.innerShape = ish; } } catch (e2) {} } });
         } catch (e2) { console.warn('器具の形の取り出しに失敗', e2); } }
         /* 机・椅子などの家具：線の集まりから形の候補を切り出して覚える（判定はシンボル辞書。器具・見積の数字は変えない） */
         if (cad) { try { p.drawing.furn = detectFurniture(res.plan.segs || [], allFixtures, res.doorList || []); } catch (e2) { console.warn('家具の検出に失敗', e2); p.drawing.furn = []; } }

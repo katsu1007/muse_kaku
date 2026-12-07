@@ -314,7 +314,7 @@ export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], 
   const F = (fixtures || []).map((x, i) => {
     if (!x || !x.b) return null;
     const w = Math.abs(x.b[2] - x.b[0]) * 1000 / f, h = Math.abs(x.b[3] - x.b[1]) * 1000 / f;
-    return { i, t: x.t, b: x.b, edited: !!x.edited, how: !!x.how, bowl: !!(x.sf && x.sf.innerClosed), c: ctr(x.b), short: Math.min(w, h), long: Math.max(w, h), v: verdicts[i] || null };
+    return { i, t: x.t, b: x.b, edited: !!x.edited, how: !!x.how, bowl: !!(x.sf && x.sf.innerClosed), innerShape: (x.sf && x.sf.innerShape) || null, c: ctr(x.b), short: Math.min(w, h), long: Math.max(w, h), v: verdicts[i] || null };
   });
   /* 幾何（ボウル数・タンク帯・槽の内形）は要る器具だけ遅延計算する。
    * hasFaces は「面が取れている図面か」の印（ルール4 が、面が無い時に
@@ -507,6 +507,22 @@ export function correctFixtureTypes(fixtures = [], { verdicts = [], texts = [], 
         return { shown: null, rule: 'bath-bowls-noframe', confirm: true,
           reason: `箱の中に同じ大きさのボウルが${g.bowls}個並んでいるが、2つを1つの枠で囲む線が確認できないため、洗面台か独立の洗面器2台か決めず要確認` };
       }
+    }
+
+    /* ルール23 浴槽の箱の中の便器（2026-12-07・ジェイテクト浴槽11件）：
+       浴槽と言われた箱の中に、便器の内形（閉じた集まり：短辺 400〜520mm・
+       長辺 550〜900mm・弧率 0.45 以上）がある物。便所ブース全体が1つの箱に
+       なると、箱の寸法（860×1410mm）が浴槽の帯に入って浴槽と誤読するが、中の
+       洋便器は便器本体の輪郭（458×702mm・弧率 0.63）で測れる。本物の浴槽は
+       中の縁が 610×1372〜1560mm・弧率 0.23〜0.26（Innerscene CC0・nasji-tub
+       実測）で、この帯には入らない。内形が無い・帯に入らない物は触らない。
+       辞書が浴槽と言い切る物も、便器本体の輪郭こそが器具の種類の根拠
+       （2026-11-21 の証拠の格付け）なので、内形が帯に入れば便器に変える */
+    if (a.t === 'bath' && a.innerShape && a.innerShape.short >= 400 && a.innerShape.short <= 520
+      && a.innerShape.long >= 550 && a.innerShape.long <= 900
+      && a.innerShape.arcShare >= 0.45) {
+      return { shown: 'toilet', rule: 'bath-inner-toilet', confirm: false,
+        reason: `浴槽と言われた箱の中に、便器の内形（${a.innerShape.short}×${a.innerShape.long}mm・弧率 ${a.innerShape.arcShare}）が1つあるため、便所ブースの中の洋便器と表示（本物の浴槽の縁は 610mm 幅・弧率 0.26 以下で、この帯には入らない）` };
     }
 
     /* ルール21 1つの洗面器を洗面台にしない（sw.87）：洗面台と言われたが、辞書は洗面器と

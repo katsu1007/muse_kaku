@@ -310,3 +310,53 @@ test('classifyFixtureShape：特徴が無い・壊れていれば null', () => {
   assert.equal(s.verdict, 'hit');
   assert.equal(s.category, '机・デスク');
 });
+
+/* ===== toiletInnerShape：箱の中の便器の内形（2026-12-07・ジェイテクト浴槽11件） ===== */
+
+test('toiletInnerShape：便所ブースの箱の中の便器を見つける（860×1410 の箱に 460×600 の便器）', () => {
+  /* ブースの矩形（箱の縁の線）＋ドアの開いた弧＋中の便器（タンク＋ボウル楕円）。
+   * 便器はブースの奥（ドアから離れた位置）に置く（実図面と同じ配置。ドアの弧が
+   * 便器に近すぎると端点の近さで1つの集まりになってしまう）。
+   * 箱の縁の線は 45mm の内側フィルタで除かれ、ドアの弧は開いているので除かれ、
+   * 閉じた便器だけが残る。タンクの上部は箱の縁から45mm以内で切れるため、
+   * 便器全体の 460×790 より短く（460×600）測れる。実図面でも同じ切り方で
+   * 458×702 になる。featuresFor が null になる3件でもこちらは取れる */
+  const segs = [
+    ...rect(0, 0, 0.86, 1.41),
+    ...openArc(0.43, 0.12, 0.27, 0.27),
+    ...toiletSegs(0.2, 0.6),
+  ];
+  const ish = createShapeIndex(segs).toiletInnerShape([0, 0, 0.86, 1.41]);
+  assert.ok(ish, '便器の内形が取れること');
+  assert.ok(ish.short >= 440 && ish.short <= 480, `short は便器幅のはず: ${ish.short}`);
+  assert.ok(ish.long >= 580 && ish.long <= 620, `long は便器長のはず: ${ish.long}`);
+  assert.ok(ish.arcShare >= 0.45, `弧率は便器の曲線のはず: ${ish.arcShare}`);
+});
+
+test('toiletInnerShape：本物の浴槽では中の縁が返る（1700×750 の浴槽 → 610×1560・弧率0）', () => {
+  /* Innerscene CC0・nasji-tub の実測と同じ形：外形 1700×750、内側の縁は
+   * 70mm 内側に 1560×610、排水口は φ44。縁は直線だけなので弧率は0。
+   * 縁の各辺は2本に分けてある（閉形の条件は6本以上。実図面の浴槽の縁も
+   * 角の丸みなどで何十本になる） */
+  const rim = (x, y, w, h) => [
+    [x, y, x + w / 2, y], [x + w / 2, y, x + w, y],
+    [x + w, y, x + w, y + h / 2], [x + w, y + h / 2, x + w, y + h],
+    [x + w, y + h, x + w / 2, y + h], [x + w / 2, y + h, x, y + h],
+    [x, y + h, x, y + h / 2], [x, y + h / 2, x, y],
+  ];
+  const segs = [
+    ...rect(0, 0, 1.7, 0.75),
+    ...rim(0.07, 0.07, 1.56, 0.61),
+    ...ellipse(0.85, 0.375, 0.022, 0.022, 12),
+  ];
+  const ish = createShapeIndex(segs).toiletInnerShape([0, 0, 1.7, 0.75]);
+  assert.ok(ish, '浴槽の縁が取れること');
+  assert.equal(ish.short, 610);
+  assert.equal(ish.long, 1560);
+  assert.ok(ish.arcShare < 0.3, `浴槽の縁は直線のはず: ${ish.arcShare}`);
+});
+
+test('toiletInnerShape：閉じた内形が無ければ null（机の箱）', () => {
+  const ish = createShapeIndex(deskSegs(0, 0)).toiletInnerShape(deskBox);
+  assert.equal(ish, null);
+});
