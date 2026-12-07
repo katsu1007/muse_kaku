@@ -1,5 +1,5 @@
 /* 案件の画面：① 現場 → ② 部屋 → ③ 工事 → ④ 確認 → ⑤ 書類 */
-import { state, registerView, setTop, go, touch, opts, findProject, masterItems, categories, removeProject, restoreProject, newProject, flush, trackUndo, paintUndo, stepUndo, rebaseUndo, resetUndo } from './app.js';
+import { state, registerView, setTop, go, touch, opts, findProject, masterItems, catalogEntries, categories, removeProject, restoreProject, newProject, flush, trackUndo, paintUndo, stepUndo, rebaseUndo, resetUndo } from './app.js';
 import { roomGeom, lineQty, netQty, totals, check, MEASURES, KINDS, isRoomBased, hatsuCalc, hatsuItem, cutItem, ZANDO_F, wallGroup, lineBasis, okState, okMark, hasCode, missingWaste, isDemoArea, wasteRows } from './calc.js';
 import { workChecks } from './workcheck.js';
 import { makerLinks } from './makers.js';
@@ -40,6 +40,8 @@ import { openElec, elecLines } from './elec.js';
 import { groupsOf, LABOR, COLORS, areaPts, linePts, placePts, placeCounts, symText } from './place.js';
 import { open3D, applyWin3d } from './view3d.js';
 import { openRoomFin, currentFin, SLOTS } from './roomfin.js';
+import { codesOfItem, lineCodeFor } from './hinban.js';
+import { searchCatalog, entryOfCode, tintOfCode, normTint, catMakerName } from './hinbancat.js';
 import { openSketch } from './sketchui.js';
 import { toPlan as sketchPlan, geomOf } from './sketch.js';
 import { jww as jwwBytes, dxf as dxfBytes } from './cad.js';
@@ -1209,7 +1211,10 @@ export function syncDemoLines(p) {
   const add = (key, id, qty, note, x = {}) => {
     const m = it(id); if (!m || !(qty > 0)) return;
     const o = old.get(key);
-    p.lines.push({ id: o ? o.id : uid('l'), itemId: m.id, name: m.name, spec: [m.spec, note].filter(Boolean).join(' '), unit: m.unit, kind: m.kind, cat: m.cat, price: o ? o.price : (m.price || ''), cost: '', loss: o ? o.loss : '', sheet: m.sheet || 0, qty: r3(qty), basis: null, fromDemo: key, ...(x.loss ? { applyLoss: true } : {}) });
+    /* 品番・代表色：壁の画面で選んだ物があればそれを、無ければ前に行に付いていた物（行で直接入れた品番）を残す。
+     * 壁に品番が無い時に前の行の品番を落とさないのは、行で直接入れた品番を描き直しで消さないため */
+    const code = String(x.code || (o && o.code) || '').trim(), tint = String(x.tint || (o && o.tint) || '').trim();
+    p.lines.push({ id: o ? o.id : uid('l'), itemId: m.id, name: m.name, spec: [m.spec, note].filter(Boolean).join(' '), unit: m.unit, kind: m.kind, cat: m.cat, price: o ? o.price : (m.price || ''), cost: '', loss: o ? o.loss : '', sheet: m.sheet || 0, qty: r3(qty), basis: null, fromDemo: key, ...(x.loss ? { applyLoss: true } : {}), ...(code ? { code } : {}), ...(tint ? { tint } : {}) });
   };
   const d = p.drawing || {};
   /* 壁ごとに入れた分を、その部屋の壁の行（同じ種類）から引くための量 */
@@ -1227,7 +1232,9 @@ export function syncDemoLines(p) {
     if (w.itemId) add('w|' + w.id, w.itemId, a, note);
     (w.more || []).filter(Boolean).forEach((id, k) => add(`wm|${w.id}|${k}`, id, a, note + `・下の層${k + 1}`));
     if (w.baseId) add('wb|' + w.id, w.baseId, a, note, { loss: true });
-    if (w.finId) add('wf|' + w.id, w.finId, a, note, { loss: true });
+    /* 仕上げの品番：壁の画面で選んだ物（w.finCode・w.finTint）を明細の行へ写す。品番は仕上げ材だけに写る
+     * （lineCodeFor の決まり）。選んでいない時は '' を渡して、マスターの先頭の品番が勝手に付かないようにする */
+    if (w.finId) add('wf|' + w.id, w.finId, a, note, { loss: true, code: lineCodeFor(it(w.finId), w.finCode || ''), tint: w.finTint || '' });
   });
   const H = (d.hatsu || []).map(h => ({ h, c: hatsuCalc(h) })).filter(x => x.c.a > 0);
   if (H.length) {
@@ -1492,7 +1499,7 @@ function stepRooms(ctx) {
     const it = id => masterItems().find(i => i.id === id);
     return `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:8px">
       ${W.map(w => `<div class="card" style="padding:10px" data-wall="${w.id}"><div class="row small">
-        ${w.itemId ? `<span class="pill bad">解体 ${esc((it(w.itemId) || {}).name || '')}</span>` : ''}${w.baseId ? `<span class="pill info">下地 ${esc((it(w.baseId) || {}).name || '')}</span>` : ''}${(w.more || []).map((id, k) => `<span class="pill bad">下の層${k + 1} ${esc((it(id) || {}).name || '')} <button class="linkbtn" data-act="wMoreDel" data-k="${k}" aria-label="消す">×</button></span>`).join('')}${w.finId ? `<span class="pill acc">仕上げ ${esc((it(w.finId) || {}).name || '')}</span>` : ''}${w.name ? `<b>${esc(w.name)}</b>` : ''}
+        ${w.itemId ? `<span class="pill bad">解体 ${esc((it(w.itemId) || {}).name || '')}</span>` : ''}${w.baseId ? `<span class="pill info">下地 ${esc((it(w.baseId) || {}).name || '')}</span>` : ''}${(w.more || []).map((id, k) => `<span class="pill bad">下の層${k + 1} ${esc((it(id) || {}).name || '')} <button class="linkbtn" data-act="wMoreDel" data-k="${k}" aria-label="消す">×</button></span>`).join('')}${w.finId ? `<span class="pill acc">仕上げ ${esc((it(w.finId) || {}).name || '')}${w.finCode ? '（' + esc(w.finCode) + '）' : ''}</span>` : ''}${w.name ? `<b>${esc(w.name)}</b>` : ''}
         <span class="spacer"></span><button class="iconbtn" data-act="wallDel" aria-label="この壁を消す">${icon('trash')}</button></div>
         <div class="row small" style="margin-top:6px"><span>長さ ${r3(w.len)}m × 高さ</span><div class="unitwrap" style="width:120px"><input class="in num" data-wk="h" type="number" inputmode="decimal" step="0.01" value="${w.h}" style="min-height:36px"><span>m</span></div>
         <span>− 開口</span><div class="unitwrap" style="width:120px"><input class="in num" data-wk="open" type="number" inputmode="decimal" step="0.01" value="${w.open || 0}" style="min-height:36px"><span>㎡</span></div><b>＝ ${r3(Math.max(0, w.len * w.h - (Number(w.open) || 0)))}㎡</b></div>
@@ -1506,6 +1513,50 @@ function stepRooms(ctx) {
         <span class="spacer"></span><button class="iconbtn" data-act="hatsuDel" aria-label="このカッターを消す">${icon('trash')}</button></div>
         <div class="chips">${`<span class="chip">はつり <b>${c.a}</b>㎡</span>` + (c.cut ? `<span class="chip">カッター <b>${c.cut}</b>m</span>` : '') + `<span class="chip">ガラ <b>${c.gara}</b>m³</span>` + (c.dig ? `<span class="chip">掘削 <b>${c.dig}</b>m³</span><span class="chip">残土 <b>${c.zando}</b>m³</span>` : '') + (c.back ? `<span class="chip">埋め戻し <b>${c.back}</b>m³</span>` : '')}</div></div>`; }).join('')}
       <div class="small muted">ここで入れた分は、③工事の明細に自動で入ります（変えると明細も変わります）。</div></div>`;
+  };
+  /* 壁を入れる時の「下の層も解体」の欄：何層でも足せる。値は state.wallSet.more に持つ（描き直しても残る）。
+   * 1行目は「なし」が選べる。2行目からは × でその層だけ消せる */
+  const paintWallMoreBox = () => {
+    const box = body.querySelector('#wMoreBox'); if (!box) return;
+    const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' });
+    const rows = ls.more && ls.more.length ? ls.more : [''];
+    const opts = masterItems().filter(i => i.cat === 'demoW' && i.unit === '㎡');
+    box.innerHTML = rows.map((v, k) => `<span style="display:flex;gap:4px"><select class="in wMoreSel" ${k === 0 ? 'id="wMore"' : ''} data-k="${k}" style="min-height:40px;flex:1"><option value="">${k === 0 ? 'なし' : 'この層はなし'}</option>${opts.map(i => `<option value="${esc(i.id)}" ${i.id === v ? 'selected' : ''}>${esc(i.name)}（${yen(i.price)}/${esc(i.unit)}）</option>`).join('')}</select>${k > 0 ? `<button type="button" class="btn sm ghost" data-act="wMoreRowDel" data-k="${k}" aria-label="この層を消す">×</button>` : ''}</span>`).join('');
+  };
+  /* 壁の仕上げの品番の欄：部屋の仕上げと同じ仕組み（登録品番のボタン・自由入力・カタログ検索）。
+   * 選んだ物は state.wallSet.finCode（pick・free・tint）に持つ（描き直しても残る）。壁を入れる時に壁へ写し、
+   * 明細の行（品番は書類の規格の後ろに出る）と3Dの色分けへ流れる。仕上げを選んでいない時は欄を出さない */
+  const paintWallFinCode = () => {
+    const box = body.querySelector('#wFinCodeBox'); if (!box) return;
+    const finSel = $('#wFin', body);
+    const it = finSel && finSel.value ? masterItems().find(i => i.id === finSel.value) : null;
+    if (!it) { box.innerHTML = ''; return; }
+    const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' });
+    const cs = ls.finCode || (ls.finCode = { pick: '', free: '', tint: '' });
+    const reg = codesOfItem(it), CAT = catalogEntries();
+    box.innerHTML = `<div style="margin-top:2px">
+      ${reg.length ? `<div class="row" style="gap:4px;flex-wrap:wrap">${reg.map(c => `<button type="button" class="btn sm ${!cs.free && cs.pick === c ? 'primary' : 'ghost'}" data-wcode-pick="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
+      <input class="in" data-wcode-free value="${esc(cs.free)}" placeholder="品番を入力（この壁だけ）" aria-label="品番（この壁だけ）" autocapitalize="characters" autocomplete="off" style="margin-top:4px;min-height:38px;font-size:13px">
+      <div data-wswatch style="margin-top:4px;${cs.tint ? '' : 'display:none'}"><span style="display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--line);vertical-align:-2px;background:${esc(cs.tint || 'transparent')}" data-wswatch-chip></span> <span class="small muted">代表色 <span data-wswatch-code>${esc(cs.tint || '')}</span>（3Dの「仕上げで色分け」で、この色味に寄ります）</span></div>
+      <input class="in" data-wcat-q placeholder="カタログで探す（品番・品名・シリーズ）" aria-label="品番カタログで探す" autocapitalize="characters" autocomplete="off" style="margin-top:4px;min-height:38px;font-size:13px">
+      <div data-wcat-res style="margin-top:4px"></div>
+      <div class="small muted" style="margin-top:2px">${reg.length ? '品番はボタンで選べます。下に入力すると、この壁だけその品番になります（マスターには足しません）。' : 'この材料に品番は登録されていません。下に入力すると、この壁だけその品番になります（マスターには足しません）。'}カタログで探して選ぶこともできます。</div></div>`;
+    const inp = box.querySelector('[data-wcode-free]');
+    inp.oninput = () => {
+      cs.free = inp.value;
+      cs.tint = tintOfCode(CAT, String(cs.free || '').trim() || cs.pick);
+      box.querySelectorAll('[data-wcode-pick]').forEach(b => { b.className = 'btn sm ghost'; });
+      const sw = box.querySelector('[data-wswatch]');
+      if (sw) { sw.style.display = cs.tint ? '' : 'none'; const chip = box.querySelector('[data-wswatch-chip]'); if (chip) chip.style.background = cs.tint || 'transparent'; const sc = box.querySelector('[data-wswatch-code]'); if (sc) sc.textContent = cs.tint; }
+    };
+    box.querySelectorAll('[data-wcode-pick]').forEach(b => { b.onclick = () => { cs.pick = b.dataset.wcodePick; cs.free = ''; cs.tint = tintOfCode(CAT, cs.pick); paintWallFinCode(); }; });
+    /* カタログ検索：打つたびに結果の所だけ描き直す（入力欄はそのまま） */
+    const cq = box.querySelector('[data-wcat-q]'), cres = box.querySelector('[data-wcat-res]');
+    cq.oninput = () => {
+      const hits = searchCatalog(CAT, cq.value, 12);
+      cres.innerHTML = hits.length ? `<div style="display:grid;gap:4px">${hits.map(e => `<button type="button" class="btn sm ghost" data-wcat-pick="${esc(e.code)}" style="text-align:left;min-height:38px">${e.tint ? `<span style="display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:-1px;background:${esc(e.tint)}"></span> ` : ''}<b>${esc(e.code)}</b> <span class="small">${esc(catMakerName(e.mk))} ${esc(e.series)}${e.name ? ' ' + esc(e.name) : ''}${e.price ? ' ・ ' + esc(e.price) : ''}</span></button>`).join('')}</div>` : (cq.value.trim() ? '<div class="small muted">カタログに見つかりませんでした</div>' : '');
+      cres.querySelectorAll('[data-wcat-pick]').forEach(b => { b.onclick = () => { const e = entryOfCode(CAT, b.dataset.wcatPick); if (!e) return; cs.pick = e.code; cs.free = ''; cs.tint = e.tint; paintWallFinCode(); toast(`品番 ${e.code} を選びました`); }; });
+    };
   };
   const paintSel = () => {
     if (!p.drawing || !p.drawing.plan) return;
@@ -1539,11 +1590,13 @@ function stepRooms(ctx) {
             <label class="f" style="grid-column:span 4">メモ（どの壁か）<input class="in" id="wName" placeholder="例：LDK 北の壁"></label></div>
           <div class="grid g3" style="width:100%">
             <label class="f">解体${sel('wItem', M.filter(i => i.cat === 'demoW'), ls.demo, '解体しない')}</label>
-            <label class="f">下の層も解体<span class="hint">タイルの下のブロックなど</span>${sel('wMore', M.filter(i => i.cat === 'demoW' && i.unit === '㎡'), '', 'なし')}</label>
+            <label class="f" style="grid-column:span 2">下の層も解体<span class="hint">タイルの下のラスモルタル・ブロックなど、何層でも足せます</span><span id="wMoreBox" style="display:grid;gap:4px"></span><button type="button" class="btn sm" data-act="wMoreAdd" style="margin-top:4px">＋ 層を足す</button></label>
             <label class="f">下地${sel('wBase', M.filter(i => i.cat === 'board'), ls.base, '下地なし')}</label>
             <label class="f">仕上げ${sel('wFin', M.filter(i => i.cat === 'wall' || i.cat === 'paint'), ls.fin, '仕上げなし')}</label></div>
+          <div id="wFinCodeBox" style="width:100%"></div>
           <button class="btn sm primary" data-act="wallAdd">${icon('plus')}この壁を明細に入れる</button><button class="btn sm ghost" data-act="wallClear">選び直す</button>
           <div class="small muted" style="width:100%">面積＝長さ×高さ−開口。下地・仕上げはロス込みで入ります。③工事でその部屋の壁全体に入れている解体・下地・仕上げの行からは、ここで入れた分を自動で引きます。</div>` : ''}`;
+        if (has) { paintWallMoreBox(); paintWallFinCode(); }
         return;
       }
       if (mode === 'light') {
@@ -1665,7 +1718,7 @@ function stepRooms(ctx) {
         end: c => { if (c) { one.p = o; paintSel(); return; } psel = one.id; syncDemoLines(p); touch(p); paintSel(); toast('動かしました', { action: '元に戻す', onAction: () => { one.p = o; touch(p); paintSel(); } }); } };
     }
     if (mode !== 'light' || linkSel) return null;
-    const d = p.drawing, tol = Math.max(0.2, sc * 14);
+    const d = p.drawing, tol = Math.max(0.3, sc * 14);   // 下限は描いた記号の大きさ（照明の丸の半径・スイッチの四角の対角が最大0.3m）に合わせる。0.2mだと拡大した時に記号の縁がつかめなかった（つなぎ替えの直し）
     const near = list => (list || []).findIndex(q => Math.hypot(q.x - x, q.y - y) < tol);
     const g5 = v => Math.round(v * 20) / 20;
     const done = (msg, back) => { syncDemoLines(p); touch(p); paintSel(); toast(msg, { action: '元に戻す', onAction: () => { back(); syncDemoLines(p); touch(p); paintSel(); } }); };
@@ -1825,7 +1878,7 @@ function stepRooms(ctx) {
           }
           if (mode === 'light') {
             const d = p.drawing; d.lights = d.lights || []; d.switches = d.switches || []; d.outlets = d.outlets || []; d.link = d.link || {};
-            const tol = Math.min(Math.max(0.2, sc * 14), 0.6), near = list => { let b = -1, bd = tol; list.forEach((q, k) => { const dd = Math.hypot(q.x - x, q.y - y); if (dd < bd) { bd = dd; b = k; } }); return b; };   // 広い図面の全体表示で許容が何mにもならないように（上限60cm）。いちばん近い物
+            const tol = Math.min(Math.max(0.3, sc * 14), 0.6), near = list => { let b = -1, bd = tol; list.forEach((q, k) => { const dd = Math.hypot(q.x - x, q.y - y); if (dd < bd) { bd = dd; b = k; } }); return b; };   // 広い図面の全体表示で許容が何mにもならないように（上限60cm）。下限は描いた記号の大きさ（照明の丸の半径・スイッチの四角の対角が最大0.3m）に合わせる。0.2mだと拡大した時に記号の縁がタップできなかった（つなぎ替えの直し）。いちばん近い物
             const redo = () => { syncDemoLines(p); touch(p); paintSel(); };
             const undoT = (msg, fn) => toast(msg, { action: '元に戻す', onAction: () => { fn(); redo(); } });
             /* 分電盤は何個でも置ける（前のKAKUと同じ。かつ「分電盤連続で置けなくなった？」）：何も無い所をタップで置く・分電盤をタップで消す・なぞって動かす。各部屋は同じ階のまとまりのいちばん近い分電盤から引く */
@@ -1835,14 +1888,15 @@ function stepRooms(ctx) {
                 toast(`分電盤の向きを変えました（${one.rot}°）`, { action: '消す', onAction: () => { const Q = panelsOf(d, true), j = Q.indexOf(one); if (j >= 0) Q.splice(j, 1); one.rot = r0; redo(); toast('分電盤を消しました', { action: '元に戻す', onAction: () => { panelsOf(d, true).push(one); redo(); } }); } }); return; }
               P.push({ id: uid('P'), x: r3(x), y: r3(y) }); redo(); undoT(`分電盤を置きました（${P.length} 個目）`, () => { const Q = panelsOf(d, true), j = Q.length - 1; if (j >= 0) Q.splice(j, 1); }); return; }
             if (ltool === 'link') {
-              if (!linkSel) { const k = near(d.lights); if (k < 0) { toast('照明をタップしてください', { bad: true }); return; } linkSel = d.lights[k].id; paintSel(); return; }
+              if (!linkSel) { const k = near(d.lights); if (k < 0) { toast('照明をタップしてください', { bad: true }); return; } linkSel = d.lights[k].id; paintSel(); toast('つなぎ替える照明を選びました。つなぐスイッチをタップしてください', { ms: 4000 }); return; }
               const W = lightWires(p), all = [...W.sws, ...d.switches.map(q => ({ key: q.id, l: [q.x, q.y] }))];
               let best = null, bd = tol; all.forEach(s0 => { const dd = Math.hypot(s0.l[0] - x, s0.l[1] - y); if (dd < bd) { bd = dd; best = s0; } });
               /* 2つ目に照明をタップした時：その照明と同じスイッチにつなぎ、線はその照明から引く（渡り。かつ「配線も照明同時タップで繋ぎ直したい」） */
               let viaL = null;
               if (!best) { const k2 = near(d.lights); const lt = k2 >= 0 ? d.lights[k2] : null;
-                if (lt && lt.id !== linkSel && W.assign[lt.id]) { viaL = lt; best = /^n:/.test(W.assign[lt.id]) ? { key: 'none' } : all.find(s0 => s0.key === W.assign[lt.id]) || { key: W.assign[lt.id] }; } }   // スイッチ無しの照明にタップした時は、スイッチ無しにする
-              if (!best) { linkSel = null; paintSel(); toast('スイッチか照明をタップしてください。やめました'); return; }
+                if (lt && lt.id === linkSel) { linkSel = null; paintSel(); toast('やめました'); return; }   // 選んだ照明をもう一度タップ＝やめる
+                if (lt && W.assign[lt.id]) { viaL = lt; best = /^n:/.test(W.assign[lt.id]) ? { key: 'none' } : all.find(s0 => s0.key === W.assign[lt.id]) || { key: W.assign[lt.id] }; } }   // スイッチ無しの照明にタップした時は、スイッチ無しにする
+              if (!best) { paintSel(); toast('スイッチが見つかりませんでした。つなぐスイッチか照明をタップしてください（やめる時は、選んだ照明をもう一度タップ）', { ms: 5000 }); return; }   // 外しただけで選び直しはいらない（選んだ照明はそのまま）。前はここで選び直しにしていて、2回目のタップを1回目と取り違える loop になっていた
               const id = linkSel, was = d.link[id], wasV = (d.linkVia || {})[id]; d.link[id] = best.key; d.linkVia = d.linkVia || {}; if (viaL) d.linkVia[id] = 1; else delete d.linkVia[id];   // 渡り（照明から引く）は照明をタップして選んだ時だけ
               linkSel = null; redo(); undoT(viaL ? '照明から線を引くようにつなぎ替えました' : 'つなぎ替えました', () => { if (was) d.link[id] = was; else delete d.link[id]; if (wasV) d.linkVia[id] = 1; else delete d.linkVia[id]; }); return;
             }
@@ -2209,6 +2263,17 @@ function stepRooms(ctx) {
     if (e.target.id === 'pSelItem') { const q = (p.drawing.places || []).find(z => z.id === psel); if (q) { q.item = e.target.value; syncDemoLines(p); touch(p); paintSel(); } return; }
     if (e.target.id === 'lPitch') { lset.pitch = Math.max(0.9, Math.min(6, Number(e.target.value) || 2)); return; }
     if (e.target.id === 'lItem') { lset.item = e.target.value; lset.lm = DEF_LM[lset.item] || 800; const i = $('#lLm', body); if (i) i.value = lset.lm; return; }
+    /* 壁を入れる時の欄：変えた物を state.wallSet にすぐ覚える（線をタップし直して欄が描き直されても、選んだ物が残るように）。
+     * 仕上げを変えた時は品番の選び直し（登録品番があれば先頭を初期値に）にして、品番の欄だけ描き直す */
+    if (e.target.id === 'wItem' || e.target.id === 'wBase') { const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' }); ls[e.target.id === 'wItem' ? 'demo' : 'base'] = e.target.value; return; }
+    if (e.target.id === 'wFin') {
+      const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' });
+      ls.fin = e.target.value;
+      const it = ls.fin ? masterItems().find(i => i.id === ls.fin) : null, reg = it ? codesOfItem(it) : [];
+      ls.finCode = { pick: reg[0] || '', free: '', tint: tintOfCode(catalogEntries(), reg[0] || '') };
+      paintWallFinCode(); return;
+    }
+    if (e.target.classList && e.target.classList.contains('wMoreSel')) { const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' }); ls.more = ls.more && ls.more.length ? [...ls.more] : ['']; ls.more[+e.target.dataset.k || 0] = e.target.value; return; }
     const wr = e.target.closest('[data-wall]'), hr = e.target.closest('[data-hatsu]');
     if (wr && e.target.dataset.wk) { const w = (p.drawing.walls || []).find(x => x.id === wr.dataset.wall); if (w) { const k = e.target.dataset.wk; if (k === 'more') { if (e.target.value) (w.more = w.more || []).push(e.target.value); } else if (k === 'room') w.room = e.target.value; else w[k === 'open' ? 'open' : 'h'] = Math.max(0, Number(e.target.value) || 0); syncDemoLines(p); touch(p); paintSel(); } return; }
     if (hr && e.target.dataset.hk) { const h = (p.drawing.hatsu || []).find(x => x.id === hr.dataset.hatsu); if (h) { const k = e.target.dataset.hk; h[k] = e.target.type === 'checkbox' ? e.target.checked : Math.max(0, Number(e.target.value) || 0); syncDemoLines(p); touch(p); paintSel(); } return; }
@@ -2524,16 +2589,24 @@ function stepRooms(ctx) {
       }
       if (a === 'zsplitUndo') { if (zsplit) zsplit.pts.pop(); paintSel(); return; }
       if (a === 'zsplitCancel') { mode = 'room'; zsplit = null; paintSel(); return; }
+      /* 壁を入れる時の「下の層も解体」の欄を増やす・減らす（欄だけ描き直す。ほかの欄の値はそのまま） */
+      if (a === 'wMoreAdd') { const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' }); ls.more = ls.more && ls.more.length ? [...ls.more] : ['']; ls.more.push(''); paintWallMoreBox(); return; }
+      if (a === 'wMoreRowDel') { const ls = state.wallSet || (state.wallSet = { demo: 'w-dW-cloth', base: '', fin: '' }); const rows = ls.more && ls.more.length ? [...ls.more] : ['']; rows.splice(+da.dataset.k || 0, 1); ls.more = rows.length ? rows : ['']; paintWallMoreBox(); return; }
       if (a === 'wallAdd') {
         const segs = wway === 'seg' ? [...wsel] : null, pts = wway === 'range' ? wpts.map(q => [r3(q[0]), r3(q[1])]) : null;
         const len = segs ? segs.reduce((s2, i) => s2 + segLen(p.drawing.plan.segs[i]), 0) : pts.reduce((s2, q, i) => i ? s2 + Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) : 0, 0);
         if (!(len > 0)) return;
         const h = Number($('#wH', body).value) || opts().ceilH, open = Math.max(0, Number($('#wOpen', body).value) || 0);
-        const itemId = $('#wItem', body).value, baseId = $('#wBase', body).value, finId = $('#wFin', body).value, name = $('#wName', body).value.trim(), room = $('#wRoom', body).value, more = $('#wMore', body).value;
+        const itemId = $('#wItem', body).value, baseId = $('#wBase', body).value, finId = $('#wFin', body).value, name = $('#wName', body).value.trim(), room = $('#wRoom', body).value;
+        /* 下の層は何行でも（空の欄は落とす）。仕上げの品番は、自由入力があればそれを、無ければ選んだ登録品番を壁へ写す */
+        const more = $$('#wMoreBox .wMoreSel', body).map(s => s.value).filter(Boolean);
+        const fcs = state.wallSet && state.wallSet.finCode;
+        const finCode = fcs ? (String(fcs.free || '').trim() || fcs.pick || '') : '';
+        const finTint = finCode ? (normTint(fcs.tint) || tintOfCode(catalogEntries(), finCode)) : '';
         if (!itemId && !baseId && !finId) { toast('解体・下地・仕上げのどれかを選んでください', { bad: true }); return; }
-        state.wallSet = { demo: itemId, base: baseId, fin: finId };
+        state.wallSet = { demo: itemId, base: baseId, fin: finId, more, finCode: fcs ? { ...fcs } : { pick: '', free: '', tint: '' } };
         p.drawing.walls = p.drawing.walls || [];
-        p.drawing.walls.push({ id: uid('w'), ...(segs ? { segs } : { pts }), len: r3(len), h, open, itemId, baseId, finId, name, room, more: more ? [more] : [] });
+        p.drawing.walls.push({ id: uid('w'), ...(segs ? { segs } : { pts }), len: r3(len), h, open, itemId, baseId, finId, name, room, more, ...(finCode ? { finCode } : {}), ...(finTint ? { finTint } : {}) });
         wsel.clear(); wpts.length = 0; syncDemoLines(p); touch(p); paintSel();
         const rn = room && p.rooms.find(x => x.id === room);
         toast(`壁を明細に入れました（${r3(len)}m × ${h}m${open ? ` − ${open}㎡` : ''}）${rn ? `。「${rn.name}」の壁の行から同じ分を引きます` : ''}`, { ms: 4000 });

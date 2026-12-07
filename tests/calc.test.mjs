@@ -2,7 +2,7 @@
  * 期待値は関数の出力を写したものではなく、手計算した数字。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { roomGeom, lineQty, totals, check, compare, ceilTo, lineBasis, okState, okMark, specOf, hasCode } from '../js/calc.js';
+import { roomGeom, lineQty, totals, check, compare, ceilTo, lineBasis, okState, okMark, specOf, hasCode, demoWallFin } from '../js/calc.js';
 
 const room = { id: 'r1', name: '事務室', w: 4, d: 3, h: 2.4, qty: 1, doors: 1, winCount: 1 };
 
@@ -349,4 +349,19 @@ test('検算：壁ごとに入れた分（wallOff）と板物の枚数切り上�
   const pb = { rooms: [r], lines: [{ id: 'l2', name: 'ボード', kind: 'mat', unit: '㎡', qty: 10, sheet: 1.656, loss: 10, applyLoss: true, price: 500 }] };
   assert.equal(totals(pb).subtotal, 5796);
   assert.deepEqual(check(pb).filter(x => x.level === 'error'), []);
+});
+
+test('壁の画面の仕上げ：その部屋の壁として入れた仕上げの行を3Dへ渡す（部屋が決まっている時だけ）', () => {
+  const p = {
+    drawing: { walls: [{ id: 'w1', room: 'r1', finId: 'wl-cloth', finCode: 'SP-2801' }, { id: 'w2', room: 'r2', finId: 'wl-tile' }] },
+    lines: [{ id: 'l1', fromDemo: 'wf|w1', itemId: 'wl-cloth', code: 'SP-2801' }, { id: 'l2', fromDemo: 'wf|w2', itemId: 'wl-tile' }],
+    rooms: [{ id: 'r1' }, { id: 'r2' }]
+  };
+  assert.equal(demoWallFin(p, 'r1').id, 'l1');
+  assert.equal(demoWallFin(p, 'r2').id, 'l2');
+  assert.equal(demoWallFin(p, 'r3'), null); // その部屋の壁ではない
+  assert.equal(demoWallFin({ drawing: { walls: [{ id: 'w1', room: 'r1', finId: '' }] }, lines: [] }, 'r1'), null); // 仕上げ無し
+  assert.equal(demoWallFin({ drawing: { walls: [{ id: 'w1', room: 'r1', finId: 'wl-cloth' }] }, lines: [] }, 'r1'), null); // 行がまだ無い
+  assert.equal(demoWallFin({ drawing: { walls: [{ id: 'w1', room: '', finId: 'wl-cloth' }] }, lines: [{ id: 'l1', fromDemo: 'wf|w1' }] }, 'r1'), null); // 部屋が決まっていない壁は結び付けない
+  assert.equal(demoWallFin({}, 'r1'), null);
 });

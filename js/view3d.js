@@ -3,6 +3,7 @@
  * 新しい画面の案件（図面・部屋・器具・照明・分電盤）を前のKAKUの形に直して渡し、全画面の層に出す。
  * 前のKAKUの保存（案件一覧）には何も足さない。閉じたら層ごと消す。 */
 import { opts, masterItems, catalogEntries } from './app.js';
+import { demoWallFin } from './calc.js';
 import { finCode } from './hinban.js';
 import { tintOfCode, normTint } from './hinbancat.js';
 import { oldType } from './legacy.js';
@@ -27,6 +28,9 @@ function finishes(p, r, M, CAT) {
     const k = { floor: demo ? 'dFloor' : 'floor', wall: demo ? 'dWall' : 'wallFin', ceil: demo ? 'dCeil' : 'ceilFin', base: 'haba' }[b.measure];
     if (k && !o[k]) { o[k] = l.itemId; ll[k] = l; }
   });
+  /* 壁の画面で入れた仕上げ（basis が無いので上の輪では拾えない）：その部屋の壁として入れた物があれば、
+   * 部屋の仕上げが無い時だけ、その部屋の壁仕上げにする。品番・代表色は部屋の仕上げと同じ決まりで拾う */
+  if (!o.wallFin) { const dl = demoWallFin(p, r.id); if (dl) { o.wallFin = dl.itemId; ll.wallFin = dl; } }
   const codes = {};
   ['floor', 'wallFin', 'ceilFin', 'haba'].forEach(k => { if (o[k]) codes[k] = finCode(ll[k], M && M.get(o[k])); });
   if (Object.keys(codes).length) o.codes = codes;

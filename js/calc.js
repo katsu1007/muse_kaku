@@ -146,6 +146,16 @@ function linkQty(line, rooms, opt, lines) {
 /* 壁の行の種類：図面で壁ごとに入れた解体・下地・仕上げを、部屋の壁から引く時に使う */
 export const wallGroup = cat => ({ demoW: 'demo', board: 'base', wall: 'fin', paint: 'fin' })[cat] || null;
 
+/* 壁の画面で入れた仕上げの行（fromDemo 'wf|…'）：その壁の部屋（w.room）の壁仕上げとして3Dへ渡すための行。
+ * 部屋の仕上げ（basis 付きの行）が無い時だけ使う。部屋が決まっていない壁は、3Dのどの部屋にも結び付けない。
+ * 1つの部屋に壁の仕上げが何本もある時は、最初に入れた物をその部屋の壁仕上げにする */
+export const demoWallFin = (p, roomId) => {
+  const d = p && p.drawing;
+  const w = d && (d.walls || []).find(x => x && x.room === roomId && x.finId);
+  if (!w) return null;
+  return (p.lines || []).find(l => l && l.fromDemo === 'wf|' + w.id) || null;
+};
+
 export function netQty(line, rooms, opt, lines) {
   const b = line.basis;
   if (b && b.measure === 'link') return linkQty(line, rooms, opt, lines);
