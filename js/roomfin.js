@@ -7,10 +7,11 @@ import { lineCodeFor, lineCodeIs, codesOfItem, CODE_CATS } from './hinban.js';
 import { searchCatalog, entryOfCode, tintOfCode, normTint, catMakerName } from './hinbancat.js';
 import { modal, esc, yen, toast } from './ui.js';
 import { loadPreset, savePreset, clearPreset, presetFinFor, mergeInitial, isEmptyFin } from './finpreset.js';
+import { slotOpts, slotLineBasis, slotMatches } from './finslot.js';
 
 export const SLOTS = [
   { k: 'fD', part: '床', role: '解体', measure: 'floor', cats: ['demoF'] },
-  { k: 'fB', part: '床', role: '下地', measure: 'floor', cats: ['fbase', 'insul'] },
+  { k: 'fB', part: '床', role: '下地', measure: 'floor', cats: ['fbase', 'insul', 'conc', 'tsuka'], manualCats: ['conc', 'tsuka'] },
   { k: 'fF', part: '床', role: '仕上げ', measure: 'floor', cats: ['floor'] },
   { k: 'wD', part: '壁', role: '解体', measure: 'wall', cats: ['demoW'] },
   { k: 'wD2', part: '壁', role: '下の層も解体', measure: 'wall', cats: ['demoW'], layer: 2 },
@@ -20,7 +21,7 @@ export const SLOTS = [
   { k: 'cF', part: '天井', role: '仕上げ', measure: 'ceil', cats: ['ceil'] },
   { k: 'bF', part: '巾木', role: '', measure: 'base', cats: ['trim'] }
 ];
-const inSlot = (l, s) => l.basis && l.basis.measure === s.measure && s.cats.includes(l.cat) && (l.layer || 1) === (s.layer || 1);
+const inSlot = (l, s) => slotMatches(l, s);
 const hasRoom = (l, id) => l.basis.rooms === 'all' || (Array.isArray(l.basis.rooms) && l.basis.rooms.includes(id));
 
 /* 今その部屋に入っている品目（枠ごと） */
@@ -64,7 +65,8 @@ export function applyFin(p, rooms, fin, codes, tints) {
         /* 品番は新しく作る行にだけ写す（今ある行の品番は触らない）。選んだ品番があればそれを、無ければマスターの先頭の品番 */
         const code = lineCodeFor(it, chosen);
         const tint = code && tints ? normTint(tints[s.k]) : '';
-        p.lines.push({ id: uid('l'), itemId: it.id, name: it.name, spec: [it.spec, s.layer > 1 ? '（下の層）' : ''].filter(Boolean).join(' '), unit: it.unit, kind: it.kind || 'mat', price: it.price || '', cost: '', loss: '', sheet: it.sheet || 0, cat: it.cat, qty: '', basis: { measure: s.measure, rooms: [...rooms] }, ...(code ? { code } : {}), ...(tint ? { tint } : {}), ...(s.layer > 1 ? { layer: s.layer } : {}) });
+        const bs = slotLineBasis(s, it);
+        p.lines.push({ id: uid('l'), itemId: it.id, name: it.name, spec: [it.spec, s.layer > 1 ? '（下の層）' : ''].filter(Boolean).join(' '), unit: it.unit, kind: it.kind || 'mat', price: it.price || '', cost: '', loss: '', sheet: it.sheet || 0, cat: it.cat, qty: '', ...(bs.slot ? { slot: bs.slot } : {}), basis: { measure: bs.measure, rooms: [...rooms] }, ...(code ? { code } : {}), ...(tint ? { tint } : {}), ...(s.layer > 1 ? { layer: s.layer } : {}) });
       }
     }
   });
@@ -80,11 +82,12 @@ export function openRoomFin(p, rooms, { title, onDone, usePreset } = {}) {
   let first = currentFin(p, rooms[0]);
   let fromPreset = false;
   if (usePreset && pFin) { const before = first; first = mergeInitial(first, pFin); fromPreset = SLOTS.some(s => first[s.k] && !before[s.k]); }
-  const opts = s => M.filter(i => s.cats.includes(i.cat) && i.measure === s.measure);
+  const opts = s => slotOpts(M, s);
   const row = s => {
     const lab = `<label class="f">${s.role || '品目'}<select class="in" data-slot="${s.k}"><option value="">${/解体/.test(s.role) ? '解体しない' : 'なし'}</option>${opts(s).map(i => `<option value="${esc(i.id)}" ${first[s.k] === i.id ? 'selected' : ''}>${esc(i.name)}${i.spec ? ' ' + esc(i.spec) : ''}（${yen(i.price)}/${esc(i.unit)}）</option>`).join('')}</select></label>`;
     /* 仕上げの枠には品番の選択も出す（材料を選ぶと下に出る） */
-    return codeSlot(s) ? `<div>${lab}<div data-codebox="${s.k}"></div></div>` : lab;
+    const hint = s.k === 'fB' ? `<div class="small muted" data-manual-hint="fB" style="display:none">数量は③工事で手で入れます（m³・本は面積から自動では出ません）</div>` : '';
+    return codeSlot(s) ? `<div>${lab}<div data-codebox="${s.k}"></div></div>` : lab + hint;
   };
   const parts = ['床', '壁', '天井', '巾木'];
   const names = rooms.map(id => (p.rooms.find(r => r.id === id) || {}).name).filter(Boolean);
@@ -145,15 +148,18 @@ export function openRoomFin(p, rooms, { title, onDone, usePreset } = {}) {
     paintCode(k);
   };
   const refreshCodes = fromLast => { SLOTS.filter(codeSlot).forEach(s => { const sel = m.el.querySelector(`[data-slot="${s.k}"]`); setCodeSel(s.k, fromLast && lastCodes ? (lastCodes[s.k] || '') : (sel && sel.value === first[s.k] ? curCodes[s.k] : '')); }); };
+  /* 床・下地で手で数量を入れる品目（m³・本）を選んだ時は、そのことを出す */
+  const paintManualHint = () => { const h = m.el.querySelector('[data-manual-hint="fB"]'); if (!h) return; const sel = m.el.querySelector('[data-slot="fB"]'); const it = sel ? M.find(i => i.id === sel.value) : null; h.style.display = it && it.measure === 'manual' ? '' : 'none'; };
   SLOTS.filter(codeSlot).forEach(s => setCodeSel(s.k, curCodes[s.k]));
-  m.el.querySelectorAll('[data-slot]').forEach(sel => sel.addEventListener('change', () => { const k = sel.dataset.slot; if (m.el.querySelector(`[data-codebox="${k}"]`)) setCodeSel(k, sel.value === first[k] ? curCodes[k] : ''); }));
+  paintManualHint();
+  m.el.querySelectorAll('[data-slot]').forEach(sel => sel.addEventListener('change', () => { const k = sel.dataset.slot; if (m.el.querySelector(`[data-codebox="${k}"]`)) setCodeSel(k, sel.value === first[k] ? curCodes[k] : ''); if (k === 'fB') paintManualHint(); }));
   const getCodes = () => { const o = {}; SLOTS.filter(codeSlot).forEach(s => { const cs = codeSel[s.k]; o[s.k] = cs ? (String(cs.free || '').trim() || cs.pick || '') : ''; }); return o; };
   /* 枠ごとの代表色（選んだ品番にカタログの代表色があれば、それを3Dへ渡す） */
   const getCodeTints = () => { const o = {}; SLOTS.filter(codeSlot).forEach(s => { const cs = codeSel[s.k]; const code = cs ? (String(cs.free || '').trim() || cs.pick || '') : ''; o[s.k] = cs ? (normTint(cs.tint) || tintOfCode(CAT, code)) : ''; }); return o; };
   const same = m.el.querySelector('[data-same]');
-  if (same) same.onclick = () => { m.el.querySelectorAll('[data-slot]').forEach(e => { e.value = lastFin[e.dataset.slot] || ''; }); refreshCodes(true); toast('前の部屋と同じにしました。決定で入ります'); };
+  if (same) same.onclick = () => { m.el.querySelectorAll('[data-slot]').forEach(e => { e.value = lastFin[e.dataset.slot] || ''; }); refreshCodes(true); paintManualHint(); toast('前の部屋と同じにしました。決定で入ります'); };
   const pUse = m.el.querySelector('[data-preset-use]');
-  if (pUse) pUse.onclick = () => { const f = presetFinFor(loadPreset(), M); if (!f) { toast('標準の仕上げがありません', { bad: true }); return; } m.el.querySelectorAll('[data-slot]').forEach(e => { e.value = f[e.dataset.slot] || ''; }); refreshCodes(false); toast('標準の仕上げを入れました。決定で入ります'); };
+  if (pUse) pUse.onclick = () => { const f = presetFinFor(loadPreset(), M); if (!f) { toast('標準の仕上げがありません', { bad: true }); return; } m.el.querySelectorAll('[data-slot]').forEach(e => { e.value = f[e.dataset.slot] || ''; }); refreshCodes(false); paintManualHint(); toast('標準の仕上げを入れました。決定で入ります'); };
   const pSave = m.el.querySelector('[data-preset-save]');
   if (pSave) pSave.onclick = () => {
     const fin = get();
