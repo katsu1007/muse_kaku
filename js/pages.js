@@ -26,7 +26,7 @@ registerView('master', async el => {
     <div class="card" style="padding:6px 8px"><div class="tablewrap"><table class="list"><thead><tr><th>品目・規格</th><th class="hide-m">区分・数え方</th><th>単位</th><th class="r">単価（円）</th><th></th></tr></thead><tbody id="mbody"></tbody></table></div></div>
     <div class="card" style="margin-top:12px">
       <h3 style="margin:2px 0 6px">品番カタログ（仕上げで選ぶ用）</h3>
-      <p class="small muted" style="margin:0 0 8px">メーカーの品番の一覧です。部屋の仕上げを決める時に、品番・品名・シリーズで探して選べます。代表色のある品番を選ぶと、3Dの「仕上げで色分け」でその色味に寄ります（実際の色の近似です）。組み込み分はメーカー公式の価格表・商品ページから作りました。CSVで書き出す・取り込むができ、取り込んだ分は同じ品番の組み込み分より優先されます。</p>
+      <p class="small muted" style="margin:0 0 8px">お手持ちの品番データをCSVで取り込めます。取り込んだ品番は、部屋の仕上げを決める時に品番・品名・シリーズで探して選べます。代表色のある品番を選ぶと、3Dの「仕上げで色分け」でその色味に寄ります（実際の色の近似です）。</p>
       <div class="row">
         <span class="small" id="catcount"></span>
         <button class="btn" id="catexp">${icon('down')}CSVで書き出す</button>
@@ -115,7 +115,7 @@ registerView('master', async el => {
     e.target.value = '';
   };
   /* 品番カタログの件数・CSV */
-  const drawCat = () => { const elc = $('#catcount'); if (elc) elc.textContent = `全 ${catalogEntries().length} 件（自分で足した分 ${state.hinbanCatalog.length} 件）`; };
+  const drawCat = () => { const elc = $('#catcount'); if (!elc) return; const n = catalogEntries().length; elc.textContent = n ? `全 ${n} 件` : 'まだ品番データがありません。お手持ちの品番データをCSVで取り込めます'; };
   $('#catexp').onclick = async () => {
     const qv = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const rows = [['メーカー', 'シリーズ', '品番', '品名', '色柄', '規格', '標準価格', '代表色'], ...catalogEntries().map(e => [catMakerName(e.mk), e.series, e.code, e.name, e.color, e.spec, e.price, e.tint])];
@@ -132,7 +132,8 @@ registerView('master', async el => {
 });
 
 /* 品番カタログのCSV取り込み（見出し：メーカー,シリーズ,品番,品名,色柄,規格,標準価格,代表色）。
- * 取り込んだ分は KV の hinbanCatalog に持ち、同じメーカー＋品番の組み込み分より優先される */
+ * 取り込んだ分は KV の hinbanCatalog に持つ（組み込みは無いので、取り込んだ分だけがカタログになる）。
+ * 同じメーカー＋品番が既にあれば、後から取り込んだ分で置き換える */
 async function importCatalogCsv(text) {
   const rows = parseCsv(text);
   if (!rows.length) throw new Error('CSVが空です。');
@@ -202,7 +203,7 @@ function addItemDialog(after) {
     body: `<div class="grid g2">
       <label class="f">品目の名前<input class="in" id="n_name" placeholder="例：ダウンライト φ100"></label>
       <label class="f">規格<input class="in" id="n_spec" placeholder="例：厚み・サイズなど"></label>
-      <label class="f">品番・色<input class="in" id="n_code" placeholder="例：SP-2801" autocapitalize="characters"></label>
+      <label class="f">品番・色<input class="in" id="n_code" placeholder="例：AB-1234" autocapitalize="characters"></label>
       <label class="f">単位<input class="in" id="n_unit" value="個"></label>
       <label class="f">単価（円）<span class="hint">材料は定価（税抜）</span><input class="in num" id="n_price" type="number" inputmode="numeric"></label>
       <label class="f">区分<select class="in" id="n_kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
@@ -315,7 +316,7 @@ registerView('help', async el => {
       <p><b>間違えて消した・変えた時は？</b><br><span class="muted">案件を開いている時、画面の上の矢印（↶）で1つ前に戻せます。部屋・仕上げ・工事の行・図面に置いた物のどれでも戻せます。戻しすぎた時は右向きの矢印（↷）でやり直せます。戻せるのはアプリを開いている間だけで、閉じると控えは消えます。</span></p>
       <p><b>工事の入れ忘れを見つけるには？</b><br><span class="muted">「④確認」の「入れ忘れのチェック」に、解体があるのに処分が無い・図面に器具があるのに見積もりに無い・天井高を入れていない、などが出ます。金額は変わりません。その案件で要らない物は「要らない」で一覧から外せます。</span></p>
       <p><b>数量がどこから出たか見るには？</b><br><span class="muted">「③工事」の行の「数量の根拠・確認」を押すと、部屋ごとの内訳とロスの足し方が出ます。確かめたら「確認済みにする」で印を付けられます。印を付けた後で数量か単価が変わると、「確認の後で変わりました」と出ます。</span></p>
-      <p><b>クロスや長尺シートの品番を入れるには？</b><br><span class="muted">「③工事」の仕上げ材の行に「品番・色」の欄があります。打った品番は見積書・内訳書・Excel の規格の後ろに載ります。値段は品目（シリーズ）で決まるので、色を変える時は品番を打ち直すだけで、単価はそのままです。行の「サンゲツで品番を見る」「東リで品番を見る」を押すと、メーカーのサイトのその品番のページが別の画面で開きます（品番が空の時はカタログが開きます）。東リの長尺シート・クッションフロアは「一覧から選ぶ」にシリーズごとの定価で入っています。</span></p>
+      <p><b>クロスや長尺シートの品番を入れるには？</b><br><span class="muted">「③工事」の仕上げ材の行に「品番・色」の欄があります。打った品番は見積書・内訳書・Excel の規格の後ろに載ります。値段は品目（シリーズ）で決まるので、色を変える時は品番を打ち直すだけで、単価はそのままです。行の「サンゲツで品番を見る」「東リで品番を見る」を押すと、メーカーのサイトのその品番のページが別の画面で開きます（品番が空の時はカタログが開きます）。長尺シート・クッションフロアは「一覧から選ぶ」に単価の違う物が何種類か入っています。</span></p>
       <p><b>壁の面積からドアと窓はどう引かれますか？</b><br><span class="muted">「部屋を足す」で作った部屋は、ドア1か所・窓1か所（1か所 1.6㎡）から始まります。無い部屋は 0 に直してください。窓を寸法（幅×高さ）で入れた部屋は、その面積だけを引いて、窓の数は使いません。図面から作った部屋は、図面で見つけたドアと開口を引きます。</span></p>
       <p><b>廃材処分はどう数えますか？</b><br><span class="muted">解体の品目を入れると、廃材処分の行が自動で付きます。解体した面積に厚み（品目の名前の「厚○」mm、無ければ 1㎡あたり 0.05m³）を掛けた量です。コンクリートガラ・石膏ボード・木くずなど、種類ごとに行が分かれます。要らない時は行を消してください（消した種類は入れ直しません）。</span></p>
       <p><b>現場に持って行く紙はありますか？</b><br><span class="muted">「⑤書類」の「現場調査のチェックリスト」で印刷できます。全体で確かめること、部屋ごとの寸法と天井高（入れていない部屋は「要実測」）、図面で数えた器具の数を書き込む欄が付きます。金額は載りません。</span></p>

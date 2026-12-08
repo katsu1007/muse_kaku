@@ -1,15 +1,15 @@
-/* 品番カタログ（メーカーの品番を、仕上げを選ぶ場で探して選ぶための一覧）。
- * 組み込みデータ（hinbancat-data.js。公式の価格表・商品ページから作った物）＋
- * 利用者が単価マスターの画面から CSV で足した分（KV の hinbanCatalog）を合わせて使う。
+/* 品番カタログ（品番を、仕上げを選ぶ場で探して選ぶための一覧）。
+ * 組み込みデータは無い（hinbancat-data.js は空。メーカーのデータは同梱しない）。
+ * 利用者が単価マスターの画面から CSV で取り込んだ分（KV の hinbanCatalog）だけを使う。
  * ここは画面に触らない純粋な関数だけ。
- * 代表色は公式画像の平均色を数値にした物で、3Dの色を「実際の色味に寄せる」ためだけに使う。
+ * 代表色は取り込んだデータの代表色の値をそのまま使う。3Dの色を「実際の色味に寄せる」ためだけに使う。
  * 品番そのものはメーカーの物なので、ここで勝手に作ることはしない。 */
 import { HINBAN_CATALOG } from './hinbancat-data.js';
 
 export const CAT_MAKERS = { sangetsu: 'サンゲツ', toli: '東リ' };
 export const catMakerName = mk => CAT_MAKERS[mk] || String(mk || '');
 
-/* 品番の照合用キー（全角→半角・大文字・ハイフンと空白を取る。「SP-2801」でも「SP2801」でも当たる） */
+/* 品番の照合用キー（全角→半角・大文字・ハイフンと空白を取る。「AB-1234」でも「AB1234」でも当たる） */
 export const catKey = code => String(code || '').normalize('NFKC').trim().toUpperCase().replace(/[-\s]/g, '');
 
 /* 代表色の形をそろえる（#rrggbb でなければ ''） */
@@ -31,7 +31,7 @@ export const normCatEntry = r => {
 
 export const builtinCatalog = () => HINBAN_CATALOG.map(normCatEntry).filter(Boolean);
 
-/* 組み込み＋利用者の分を合わせる（同じメーカー＋品番は、利用者の分が勝つ） */
+/* 利用者の分を合わせる（組み込みは空。同じメーカー＋品番は、利用者の分が勝つ） */
 export const mergeCatalog = (builtin, user) => {
   const map = new Map();
   (builtin || []).forEach(e => { const x = normCatEntry(e); if (x) map.set(x.mk + '|' + catKey(x.code), x); });

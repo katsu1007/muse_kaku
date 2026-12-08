@@ -286,15 +286,15 @@ test('確認済みの印：数量か単価が変わったら「変わりまし�
 });
 
 test('品番・色：仕上げの材料だけ欄を出す。書類には規格の後ろに付く。金額は変わらない', () => {
-  const l = { name: 'ビニールクロス（量産品）', spec: 'サンゲツ SP（量産）', cat: 'wall', kind: 'mat', price: 652, qty: 10 };
+  const l = { name: 'ビニールクロス（量産品）', spec: '量産 600円/m・巾92cm', cat: 'wall', kind: 'mat', price: 652, qty: 10 };
   assert.equal(hasCode(l), true);
   assert.equal(hasCode({ cat: 'wall', kind: 'labor' }), false);
   assert.equal(hasCode({ cat: 'elec', kind: 'mat' }), false);
   assert.equal(hasCode({ cat: 'elec', kind: 'mat', code: 'X' }), true);
-  assert.equal(specOf(l), 'サンゲツ SP（量産）');
+  assert.equal(specOf(l), '量産 600円/m・巾92cm');
   const before = totals({ lines: [l], rooms: [] }).grand;
-  l.code = ' SP-2801 ';
-  assert.equal(specOf(l), 'サンゲツ SP（量産）　品番 SP-2801');
+  l.code = ' AB-1234 ';
+  assert.equal(specOf(l), '量産 600円/m・巾92cm　品番 AB-1234');
   assert.equal(specOf({ code: 'FS3001' }), '品番 FS3001');
   assert.equal(totals({ lines: [l], rooms: [] }).grand, before);
 });
@@ -353,8 +353,8 @@ test('検算：壁ごとに入れた分（wallOff）と板物の枚数切り上�
 
 test('壁の画面の仕上げ：その部屋の壁として入れた仕上げの行を3Dへ渡す（部屋が決まっている時だけ）', () => {
   const p = {
-    drawing: { walls: [{ id: 'w1', room: 'r1', finId: 'wl-cloth', finCode: 'SP-2801' }, { id: 'w2', room: 'r2', finId: 'wl-tile' }] },
-    lines: [{ id: 'l1', fromDemo: 'wf|w1', itemId: 'wl-cloth', code: 'SP-2801' }, { id: 'l2', fromDemo: 'wf|w2', itemId: 'wl-tile' }],
+    drawing: { walls: [{ id: 'w1', room: 'r1', finId: 'wl-cloth', finCode: 'AB-1234' }, { id: 'w2', room: 'r2', finId: 'wl-tile' }] },
+    lines: [{ id: 'l1', fromDemo: 'wf|w1', itemId: 'wl-cloth', code: 'AB-1234' }, { id: 'l2', fromDemo: 'wf|w2', itemId: 'wl-tile' }],
     rooms: [{ id: 'r1' }, { id: 'r2' }]
   };
   assert.equal(demoWallFin(p, 'r1').id, 'l1');

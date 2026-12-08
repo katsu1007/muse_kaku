@@ -30,7 +30,7 @@ export const codesOfItem = it => {
 export const codeOfItem = it => codesOfItem(it)[0] || '';
 
 /* 品番からマスター項目を探す：候補の材料の中で、その品番を登録している物を返す（無ければ null）。
- * 照合はハイフン・空白・全角半角・大文字小文字をそろえて行う（「SP-2801」でも「SP2801」でも当たる）。
+ * 照合はハイフン・空白・全角半角・大文字小文字をそろえて行う（「AB-1234」でも「AB1234」でも当たる）。
  * 品番の登録は利用者が単価マスターの画面で入れた物（codeOverrides）か、品目その物の code/codes */
 export const itemOfCode = (items, code) => {
   const k = catKey(code);

@@ -45,7 +45,7 @@ export function masterItems() {
 }
 export const categories = () => [...CATEGORIES, ...(state.customItems.length ? [['custom', '自分で足した品目']] : [])];
 
-/* 品番カタログ（組み込み＋利用者がCSVで足した分。仕上げを選ぶ場の検索と、3Dの代表色に使う） */
+/* 品番カタログ（利用者がCSVで取り込んだ分だけ。組み込みは無い。仕上げを選ぶ場の検索と、3Dの代表色に使う） */
 export const catalogEntries = () => mergeCatalog(builtinCatalog(), state.hinbanCatalog);
 
 /* ---------- 保存（打っている間はまとめて、0.4秒止まったら保存） ---------- */
