@@ -772,3 +772,63 @@ test('sw.91 キッチンシンクは弧率0.4では当たらない', () => {
   const r = classifySymbol({ short: 500, long: 800, arcShare: 0.4, closed: true, innerClosed: true, dividers: null });
   assert.notEqual(r.category, '流し・SK');
 });
+
+/* B・C・D の椅子・机パターン（2026-12-08、CHAIR_BCD_FIX） */
+test('B 回転丸椅子 595×595・弧率0.88 は形だけでは机と僅差で「類似：椅子」', () => {
+  const r = classifySymbol({ short: 595, long: 595, arcShare: 0.88, closed: true, innerClosed: null, dividers: 0, medRel: 0.029, n: 142 });
+  assert.equal(r.result, '要確認');
+  assert.equal(r.category, '椅子');
+  assert.equal(r.score, 1);
+  assert.equal(r.second, '机・デスク');
+});
+
+test('B 回転丸椅子は列をなせば文脈で確定になる', () => {
+  const bChair = (x, y) => ({ b: [x, y, x + 0.595, y + 0.595], short: 595, long: 595, arcShare: 0.88, closed: true, dividers: 0, medRel: 0.029, n: 142, cornerArc: 0.19, coreTiny: 0 });
+  const clusters = [bChair(0, 0), bChair(0.87, 0), bChair(1.74, 0)];
+  const r = ctxFor(clusters);
+  assert.ok(r.every(x => x.verdict === 'hit' && x.category === '椅子' && x.context === 'chair'));
+});
+
+test('B 回転丸椅子は真円のサイドテーブル・洗濯機には当たらない（弧率の帯）', () => {
+  const table = classifySymbol({ short: 600, long: 600, arcShare: 1, closed: true, innerClosed: null, dividers: 0, medRel: 0.03, n: 100 });
+  assert.notEqual(table.category, '椅子');
+  assert.equal(table.category, '机・デスク');
+  const washer = classifySymbol({ short: 600, long: 600, arcShare: 0.67, closed: true, innerClosed: null, dividers: 0, medRel: 0.03, n: 20 });
+  assert.notEqual(washer.category, '椅子');
+  assert.equal(washer.category, 'キッチン・洗濯設備');
+});
+
+test('C ラウンジ椅子 880×895・弧率0.54 は椅子で確定', () => {
+  const r = classifyCluster({ short: 880, long: 895, arcShare: 0.54, closed: true, dividers: 0, medRel: 0.018, n: 219 }, []);
+  assert.equal(r.verdict, 'hit');
+  assert.equal(r.category, '椅子');
+});
+
+test('C ラウンジ椅子は弧率0.9の真円テーブルには当たらない', () => {
+  const r = classifySymbol({ short: 880, long: 895, arcShare: 0.9, closed: true, innerClosed: null, dividers: 0, medRel: 0.018, n: 219 });
+  assert.notEqual(r.category, '椅子');
+});
+
+test('D 座った人の印 623×789・弧率0.92 は椅子で確定', () => {
+  const r = classifyCluster({ short: 623, long: 789, arcShare: 0.92, closed: true, dividers: 0, medRel: 0.023, n: 248 }, []);
+  assert.equal(r.verdict, 'hit');
+  assert.equal(r.category, '椅子');
+});
+
+test('D 座った人の印は弧率が低い物・線の少ない物には当たらない', () => {
+  const lowArc = classifySymbol({ short: 623, long: 789, arcShare: 0.5, closed: true, innerClosed: null, dividers: 0, medRel: 0.023, n: 248 });
+  assert.notEqual(lowArc.category, '椅子');
+  const fewSegs = classifySymbol({ short: 623, long: 789, arcShare: 0.92, closed: true, innerClosed: null, dividers: 0, medRel: 0.023, n: 10 });
+  assert.notEqual(fewSegs.category, '椅子');
+});
+
+test('人物ピクト付きデスク 695×784・弧率0・線4本・内側の線ありは机・デスク', () => {
+  const r = classifyCluster({ short: 695, long: 784, arcShare: 0, closed: true, dividers: 16, medRel: 0.829, n: 4 }, []);
+  assert.equal(r.verdict, 'hit');
+  assert.equal(r.category, '机・デスク');
+});
+
+test('人物ピクト付きデスクは内側の線がない空の四角には当たらない', () => {
+  const r = classifyCluster({ short: 695, long: 784, arcShare: 0, closed: true, dividers: 0, medRel: 0.829, n: 4 }, []);
+  assert.equal(r.category, null);
+});

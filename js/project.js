@@ -487,6 +487,10 @@ export function symList(d) {
     /* 器具の救済が線の形で和便器と決めた物（how:'jbowl'）は、寸法だけの辞書判定より形の判定を出す
      * （拾い方と符の表示を揃える。sw.51：kaku_generation の how の仕組みのうち和便器だけを取り込み） */
     if (x && x.how === 'jbowl' && !(r && r.mine)) return { k, b: x.b, t: x.t, ...r, verdict: 'hit', rawVerdict: 'hit', category: '和式便器', shape: 'jbowl', capped: false, sizeVeto: null, learnFeat };
+    /* メーカーの細かい図の洋便器（how:'detail'）も、線の数と曲線の数と寸法で決めた物。
+     * 箱だけの辞書判定ではソファ・椅子に化ける（553×668mm がソファの帯）ため、
+     * jbowl と同じく形の判定を出す（detail ルール。2026-12-08） */
+    if (x && x.how === 'detail' && !(r && r.mine)) return { k, b: x.b, t: x.t, ...r, verdict: 'hit', rawVerdict: 'hit', category: '洋式大便器', shape: 'detail', capped: false, sizeVeto: null, learnFeat };
     /* 家具から昇格した器具（how:'promote'）も、拾った時の辞書判定（クラスタの形判定）を
      * そのまま出す（jbowl と同じ「拾い方と符の表示を揃える」。器具の箱だけの形判定では
      * 洗面器に化ける実測があるため、箱の判定で上書きしない） */
@@ -556,8 +560,9 @@ export function typeFixMap(d) {
   }
   let map = fx.map(() => null);
   /* 線の形で決めた器具（how:'jbowl'）は、種類の直し（寸法と文脈の補正）の対象にしない＝手で直した器具と同じ扱い（sw.51）。
-   * 家具から昇格した器具（how:'promote'）も形と部屋の裏付けで決めた物なので同じ扱い（sw.59） */
-  const fxT = fx.map(x => (x && (x.how === 'jbowl' || x.how === 'promote') && !x.edited) ? { ...x, edited: true } : x);
+   * 家具から昇格した器具（how:'promote'）も形と部屋の裏付けで決めた物なので同じ扱い（sw.59）。
+   * メーカーの細かい図の洋便器（how:'detail'）も線の数と曲線の数と寸法で決めた物なので同じ扱い（2026-12-08） */
+  const fxT = fx.map(x => (x && (x.how === 'jbowl' || x.how === 'promote' || x.how === 'detail') && !x.edited) ? { ...x, edited: true } : x);
   /* ルール14〜19 の材料（kaku_generation からの取り込み・2026-12-02）：部屋の面は
    * ゾーンの名前を付けて渡す（reviewCtx と同じ付け方）。つないだ言葉・内側の形の
    * 有無も渡す。線は colSegs として常時渡す（植木・排水口の材料。工場は遅延生成） */
@@ -664,16 +669,20 @@ function fixSummary(d) {
 const ZONE_COLORS = ['#f2789f', '#f2a541', '#7bc950', '#4cc3d9', '#9b7bde', '#e5635c', '#5b8def', '#d9c84a', '#43b581', '#c86dd7', '#f08c4a', '#6fc7a5'];
 const zoneColor = k => ZONE_COLORS[k % ZONE_COLORS.length];
 
-/* 図面に出すゾーンの色塗り（区画の形をゾーンの色で薄く塗る＋名前）。選んだゾーンは濃くする */
+/* 図面に出すゾーンの色塗り（区画の形をゾーンの色で薄く塗る＋名前）。選んだゾーンは濃くする。
+   「区画ではない」にした区画は塗らない（灰色の上にゾーンの色が残って見にくいため）。
+   ゾーンの区画が全部「区画ではない」なら、名前も出さない。 */
 export function zoneEntries(d, selId = '') {
   const Z = (d && d.zones) || [];
   if (!Z.length || !d.plan) return [];
   const byI = new Map(d.plan.faces.map(f => [f.i, f]));
+  const off = (d && d.faceOff) || {};
   const out = [];
   Z.forEach((z, k) => {
     const color = zoneColor(k);
-    z.faces.forEach(i => { const f = byI.get(i); if (f) out.push({ poly: f.poly, color, op: z.id === selId ? 0.34 : 0.15 }); });
-    if (z.name) out.push({ label: z.name, lx: z.x, ly: z.y, color });
+    let kept = 0;
+    z.faces.forEach(i => { if (off[i]) return; const f = byI.get(i); if (f) { out.push({ poly: f.poly, color, op: z.id === selId ? 0.34 : 0.15 }); kept++; } });
+    if (z.name && kept) out.push({ label: z.name, lx: z.x, ly: z.y, color });
   });
   return out;
 }

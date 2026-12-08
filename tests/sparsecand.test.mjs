@@ -177,6 +177,44 @@ test('辞書判定：sparse のエアコン・モニターは要確認でカテ�
   }
 });
 
+/* ==== 調整2つ（2026-12-08、Claudeの提案を移植・kaku_generation・2026-12-07）==== */
+/* (1) 寄せ集めに吸われた面も単独の輪として残す：流し台 505×1200 が隣の面と辺を
+ * 共有し、寄せ集め（705×1200）はどの帯にも入らないが、単独の流し台は帯に入る。
+ * 調整前は0件、調整後は流し台が1件出る */
+test('寄せ集めに吸われた流し台 505×1200 が単独の輪として出る', () => {
+  const segs = [
+    /* 流し台 505×1200（右辺が隣の面との共有辺）＋内側の小さい線 */
+    [0, 0, 0, 1.2], [0, 1.2, 0.505, 1.2], [0.505, 1.2, 0.505, 0], [0.505, 0, 0, 0],
+    [0.495, 0.42, 0.495, 0.44],
+    /* 隣の面 200×1200（寄せ集めは 705×1200 で帯の外） */
+    [0.505, 0, 0.705, 0], [0.705, 0, 0.705, 1.2], [0.705, 1.2, 0.505, 1.2],
+  ];
+  const out = detectSparseCandidates({ segs, dsegs: [] });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].sparse, 'sink');
+  assert.deepEqual(out[0].b, [0, 0, 0.505, 1.2]);
+});
+
+/* (2) 文字で決まった帯は、ずっと大きな家具の箱とは重ねて見ない：モニターが
+ * 机の上に置かれていて、中心が机のかたまりに入っていても別の物として出る */
+test('モニター：中心が大きな机の箱に入っていても、文字が決め手なら候補になる', () => {
+  const out = detectSparseCandidates({ segs: [], dsegs: monDsegs, texts: monText, furn: [{ b: [-0.5, -0.5, 1.5, 1.5] }] });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].sparse, 'monitor');
+});
+
+/* (2) の対照：文字が決め手でない帯（洗面台）は、大きな箱に入れば今までどおり消える */
+test('洗面台：中心が大きな家具の箱に入れば候補にならない（文字の帯だけが例外）', () => {
+  const out = detectSparseCandidates({ segs: [], dsegs: basinDsegs, furn: [{ b: [-0.5, -0.5, 1.5, 1.5] }] });
+  assert.equal(out.length, 0);
+});
+
+/* (2) の対照：文字の帯でも、同じ大きさの箱と重なれば今までどおり消える */
+test('モニター：同じ大きさの箱と重なれば候補にならない（大きな箱だけが例外）', () => {
+  const out = detectSparseCandidates({ segs: [], dsegs: monDsegs, texts: monText, furn: [{ b: [0, 0, 0.05, 0.727] }] });
+  assert.equal(out.length, 0);
+});
+
 test('確認リスト：sparse のエアコンは「要確認」で、理由に「AC」の文字を明記する', () => {
   const q = buildReviewQueue({
     fixtures: [],

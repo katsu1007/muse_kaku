@@ -113,7 +113,13 @@ function mergeFaces(faces) {
       groups.delete(rb);
     }
   }
-  return [...groups.values()];
+  /* 寄せ集めに吸われた面も、単独の輪として残す（kaku_generation・2026-12-07）。
+   * 寄せ集めだけを返すと、隣の面と辺を共有する本物の輪郭（例：並んだモニター
+   * 50×727）が帯の外の大きさになって消えていた。単独の面を先に評価し、採った
+   * 候補は boxes に入るので、同じ所の寄せ集めとは二重にならない */
+  const out = [...groups.values()];
+  faces.forEach((f, i) => { const g = groups.get(find(i)); if (g && g.members > 1) out.push({ b: boxOf(f), area: gross(f), verts: f.poly.length, members: 1 }); });
+  return out;
 }
 
 /* segs / dsegs: [[x1,y1,x2,y2], ...]（m）。fixtures / furn: [{ b }]（既にある物）。
@@ -151,9 +157,13 @@ export function detectSparseCandidates({ segs = [], dsegs = [], fixtures = [], f
   /* 既にある物との重なり（家具検出の二重チェックと同じ物差し：中心が箱の中、
    * または IoU 0.35 超） */
   const boxes = [...(fixtures || []), ...(furn || [])].filter(x => x && x.b && x.b.length >= 4).map(x => x.b);
-  const dupOf = (b) => {
+  /* small：文字が決め手の帯（モニター・エアコン）だけに当たる輪は、ずっと大きい箱
+   * （面積が4倍を超える＝机などの家具のかたまり）とは重ねて見ない。モニターは机の
+   * 上に置くので、机のかたまりに中心が入っても別の物（kaku_generation・2026-12-07） */
+  const dupOf = (b, small = false) => {
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, area = (b[2] - b[0]) * (b[3] - b[1]);
     for (const o of boxes) {
+      if (small && Math.abs((o[2] - o[0]) * (o[3] - o[1])) > 4 * area) continue;
       const ox0 = Math.min(o[0], o[2]) - 0.06, ox1 = Math.max(o[0], o[2]) + 0.06;
       const oy0 = Math.min(o[1], o[3]) - 0.06, oy1 = Math.max(o[1], o[3]) + 0.06;
       if (cx >= ox0 && cx <= ox1 && cy >= oy0 && cy <= oy1) return true;
@@ -181,7 +191,7 @@ export function detectSparseCandidates({ segs = [], dsegs = [], fixtures = [], f
       && f.area >= (bd.area ? bd.area[0] : AREA_MIN) && f.area <= (bd.area ? bd.area[1] : AREA_MAX));
     if (!sized.length) continue;
     const b = [q3(x0), q3(y0), q3(x1), q3(y1)];
-    if (dupOf(b)) continue;
+    if (dupOf(b, sized.every(bd => bd.text))) continue;
     /* 内側の線と形の材料：外形（±3cm）に収まる線を見る。輪郭そのもの（辺に
      * 重なる線）は内側に数えない。内側の線が1本も無い四角は、柱・表のセルと
      * 見て出さない */

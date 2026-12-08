@@ -96,13 +96,20 @@ function KF_build(ents, P, roles) {
       const rect = !cv && KF_SAN.test(g[0].ly || '') && g.length >= 2, rb = rect ? KF_rbowls(g) : 0; if (rect) { burn = g.filter(o => o.cl && Math.abs((o.b[2] - o.b[0]) - (o.b[3] - o.b[1])) < .03 && (o.b[2] - o.b[0]) >= .12 && (o.b[2] - o.b[0]) <= .3).length; }
       const bowl = rect ? rb : KF_bowls(g), tub = g.reduce((m, o) => o.cv ? Math.max(m, o.b[2] - o.b[0], o.b[3] - o.b[1]) : m, 0), w = b[2] - b[0], h = b[3] - b[1], t0 = rect && !(rb || g.some(o => o.cl && o.pts.length >= 7)) ? null : KF_guess(w, h, rect ? 1 : cv, circ, g.length, burn, bowl, tub);
       let t = (g[0].resc && !cv && !circ) ? null : t0;
+      const s0 = Math.min(w, h), l0 = Math.max(w, h);
+      /* メーカーの細かい図の洋便器（線が数百本）：便座・タンクの形で 45〜65cm×55〜80cm、丸（排水口・水栓）はほとんど無い
+         （Claude の detail ルール。2026-12-08：三井屋のブース内のメーカー細図4つが対象） */
+      let det = 0, jp = 0, how = '';
+      if (g.length >= 300 && cv >= 150 && s0 >= .45 && s0 <= .65 && l0 >= .55 && l0 <= .8 && circ <= 1 && t !== 'urinal') { t = 'toilet'; det = 1; how = 'detail'; }
       /* 和便器：細長い楕円（短い方 20〜36cm・長い方 50〜80cm・長さが幅の1.9倍以上）。丸い物がくっついて洗面台に見える時も、その形が中心なら便器
          （sw.51：kaku_generation の KF_jbowl を取り込み。判定は鉢の輪郭＝曲線のかたまり自体の外形で、救済の箱の寸法では決めない） */
-      let jp = 0, how = '';
-      if (!t || t === 'counter' || t === 'sink') { const jb = KF_jbowl(g); if (jb) { t = 'toilet'; b = jb.b; jp = 1; how = 'jbowl'; } }
+      else if (!t || t === 'counter' || t === 'sink') { const jb = KF_jbowl(g); if (jb) { t = 'toilet'; b = jb.b; jp = 1; how = 'jbowl'; } }
+      /* 断面の斜線（短い平行な斜めの線だけ）は曲線ではない：扉の枠・壁の切り口を便器・手洗いと見ない */
+      if (t && t !== 'counter' && !g.some(o => o.cv && o.k !== 'line')) { const A = {}; let nl = 0; g.forEach(o => { if (o.k !== 'line' || !o.cv) return; nl++; const a = Math.round(((Math.atan2(o.pts[1][1] - o.pts[0][1], o.pts[1][0] - o.pts[0][0]) * 180 / Math.PI + 180) % 180) / 5); A[a] = (A[a] || 0) + 1; });
+        if (nl >= 4 && Math.max(...Object.values(A)) >= nl * .8) t = null; }
       const diag = g.some(o => o.k === 'line' && !o.cv && Math.abs(o.pts[1][0] - o.pts[0][0]) > .1 && Math.abs(o.pts[1][1] - o.pts[0][1]) > .1 && Math.hypot(o.pts[1][0] - o.pts[0][0], o.pts[1][1] - o.pts[0][1]) >= .2) ? 1 : 0;
-      return { b, cv, circ, w: b[2] - b[0], h: b[3] - b[1], t, n: g.length, ly: g[0].ly, bowl, jp, diag, how }; };
-    const put = r => fx.push({ id: 'f' + (++n), b: r.b.map(v => Math.round(v * 1000) / 1000), t: r.t, ot: r.t, cv: r.cv, circ: r.circ, n: r.n, ly: r.ly, bw: r.bowl, jp: r.jp || 0, diag: r.diag || 0, how: r.how || '' });
+      return { b, cv, circ, w: b[2] - b[0], h: b[3] - b[1], t, n: g.length, ly: g[0].ly, bowl, det, jp, diag, how }; };
+    const put = r => fx.push({ id: 'f' + (++n), b: r.b.map(v => Math.round(v * 1000) / 1000), t: r.t, ot: r.t, cv: r.cv, circ: r.circ, n: r.n, ly: r.ly, bw: r.bowl, det: r.det || 0, jp: r.jp || 0, diag: r.diag || 0, how: r.how || '' });
     GS.map(o => o.g).forEach(g => { const r = mk(g), w = r.w, h = r.h;
       if (!r.t) {
         const lg = KF_lshape(g, r.b); if (lg) { const B = r.b, band = l => ({ S: [B[0], B[1], B[2], B[1] + l.D], N: [B[0], B[3] - l.D, B[2], B[3]], W: [B[0], B[1], B[0] + l.D, B[3]], E: [B[2] - l.D, B[1], B[2], B[3]] })[l.sd], bs = lg.map(band);
@@ -132,6 +139,8 @@ function KF_build(ents, P, roles) {
           const rest2 = g.filter(o => !big(o)); if (rest2.length && rest2.length < g.length) group(rest2, depth + 1); } return; }
       put(r); }); };
   group(C, 0);
+  /* 細かい図の洋便器に重なる別のかたまり（便器の楕円・便座のふた）は同じ便器（gen から取り込み。2026-12-08） */
+  fx.filter(x => x.det).forEach(x => { for (let k = fx.length - 1; k >= 0; k--) { const o = fx[k]; if (o === x || o.det) continue; const ov = KF_ov(o.b, x.b); if (ov > .3) fx.splice(k, 1); } });
   /* ほかの器具の中に入っている物（カウンターの鉢など）は外す */
   for (let k = fx.length - 1; k >= 0; k--) { const a = fx[k].b; if (fx.some((o, j) => j !== k && o.b[0] <= a[0] + .01 && o.b[1] <= a[1] + .01 && o.b[2] >= a[2] - .01 && o.b[3] >= a[3] - .01 && (o.b[2] - o.b[0]) * (o.b[3] - o.b[1]) > (a[2] - a[0]) * (a[3] - a[1]))) fx.splice(k, 1); }
   fx.forEach(x => KF_orient(x, P));
@@ -151,6 +160,8 @@ function KF_build(ents, P, roles) {
   fx.forEach(x => { if (!x.uc || x.t !== 'sink') return; const c = [(x.b[0] + x.b[2]) / 2, (x.b[1] + x.b[3]) / 2]; const f = P.faces.find(f => pip(c[0], c[1], f.poly)); if (f && /男子|男性|紳士|MEN|小便/i.test(f.name || '')) x.t = x.ot = 'urinal'; });
   return fx;
 }
+/* 2つの箱の重なり（小さい方の面積に対する割合）。細かい図の洋便器の重なり消しで使う（gen から取り込み） */
+function KF_ov(a, b) { const ix = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])), iy = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1])); const m = Math.min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])); return m > 0 ? ix * iy / m : 0; }
 /* 同じ大きさの小さい器具が並んでいたら小便器（NEXT の KF_urinals の写し） */
 function KF_urinals(fx) {
   const T = fx.filter(x => x.t === 'toilet' && x.back && !x.v); T.forEach(a => { const hor = a.back === 'N' || a.back === 'S', pa = KF_backPos(a), wa = a.b[2] - a.b[0], ha = a.b[3] - a.b[1];
@@ -364,7 +375,7 @@ export function rescueFixtures(ents, plan, rot = 0, engineFixtures = [], roles =
       back: gback(x.back, rot),
       out: o ? rotG(o, rot).map(q3) : null,
       src: 'rescue', ly: x.ly || '',
-      /* 線の形で決めた印（sw.51：和便器だけ。表示とタイプ補正の扱いは project.js） */
+      /* 線の形で決めた印（sw.51：和便器、2026-12-08：細かい図の洋便器。表示とタイプ補正の扱いは project.js） */
       ...(x.how ? { how: x.how } : {}),
     });
   }

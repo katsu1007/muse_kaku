@@ -195,3 +195,49 @@ test('KF_counterFrame：上下の枠の線が2つの槽を跨ぐと枠あり、�
   assert.equal(KF_counterFrame(boxes, []), false);
   assert.equal(KF_counterFrame([boxes[0]], frame), false);
 });
+
+/* ===== detail ルール（2026-12-08）：メーカーの細かい図の洋便器 ===== */
+/* 553×668mm の箱に、縦横の細かい格子（310本の短い線）＋小さい円弧160個＋丸1個。
+ * 線の総延長が長いので、壁レイヤーの判定（長い線が6割以上）が通るよう壁の線は10m×8本にする */
+const longWallEnts = ly => [
+  [-5000, 5000, 5000, 5000], [-5000, 5150, 5000, 5150], [-5000, -5000, 5000, -5000], [-5000, -5150, 5000, -5150],
+  [-5000, -5000, -5000, 5000], [5000, -5000, 5000, 5000], [-5000, 5000, -5000, 6000], [5000, 5000, 5000, 6000],
+].map(([x1, y1, x2, y2]) => ({ k: 'line', ly, a: [x1, y1], b: [x2, y2] }));
+const detailEnts = (ly, dx = 0, dy = 0) => {
+  const out = [];
+  const X0 = dx, Y0 = dy, X1 = dx + 553, Y1 = dy + 668;
+  for (let i = 0; i < 13; i++) { const x = X0 + i * 46; for (let k = 0; k < 12; k++) { const y0 = Y0 + k * 668 / 12, y1 = Y0 + (k + 1) * 668 / 12; out.push({ k: 'line', ly, a: [x, y0], b: [x, y1] }); } }
+  for (let j = 0; j < 14; j++) { const y = Y0 + j * 668 / 13; for (let k = 0; k < 11; k++) { const x0 = X0 + k * 553 / 11, x1 = X0 + (k + 1) * 553 / 11; out.push({ k: 'line', ly, a: [x0, y], b: [x1, y] }); } }
+  for (let i = 0; i < 160; i++) { const cx = X0 + 20 + (i % 16) * 33, cy = Y0 + 20 + Math.floor(i / 16) * 60;
+    out.push({ k: 'arc', ly, c: [cx, cy], r: 8, sweep: 90, pts: [[cx + 8, cy], [cx + 5.7, cy + 5.7], [cx, cy + 8]] }); }
+  out.push({ k: 'circle', ly, c: [X0 + 276, Y0 + 334], r: 30 });
+  return out;
+};
+/* 断面のハッチング：710×429mm の四角の枠（90mm ずつの短い線）＋45°の短い斜めの線24本。
+ * 斜めの線は枠の辺に触れて1つのかたまりになる。便器の大きさだが曲線が無い */
+const hatchEnts = (ly, dx = 0, dy = 0) => {
+  const out = [];
+  const X0 = dx, Y0 = dy, X1 = dx + 710, Y1 = dy + 429;
+  for (let x = X0; x < X1; x += 90) out.push({ k: 'line', ly, a: [x, Y0], b: [Math.min(x + 90, X1), Y0] });
+  for (let x = X0; x < X1; x += 90) out.push({ k: 'line', ly, a: [x, Y1], b: [Math.min(x + 90, X1), Y1] });
+  for (let y = Y0; y < Y1; y += 90) out.push({ k: 'line', ly, a: [X0, y], b: [X0, Math.min(y + 90, Y1)] });
+  for (let y = Y0; y < Y1; y += 90) out.push({ k: 'line', ly, a: [X1, y], b: [X1, Math.min(y + 90, Y1)] });
+  for (let i = 0; i < 12; i++) { const x = X0 + 60 + i * 50; out.push({ k: 'line', ly, a: [x, Y0], b: [x + 42, Y0 + 42] }); }
+  for (let i = 0; i < 12; i++) { const y = Y0 + 60 + i * 30; out.push({ k: 'line', ly, a: [X0, y], b: [X0 + 42, y + 42] }); }
+  return out;
+};
+test('detail ルール：線300本以上・曲線150本以上・553×668mm は洋便器として救済される（how:detail）', () => {
+  const r = rescueFixtures([...longWallEnts('MIX'), doorArc('MIX'), ...detailEnts('MIX')], planOf(), 0, []);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].t, 'toilet');
+  assert.equal(r[0].how, 'detail');
+  assert.deepEqual(r[0].b, [0, 0, 0.553, 0.668]);
+});
+
+test('ハッチングのガード：便器の大きさでも曲線が無く平行な斜めの線だけなら器具にならない', () => {
+  const r = rescueFixtures([...wallEnts('MIX'), doorArc('MIX'), ...hatchEnts('MIX')], planOf(), 0, []);
+  assert.deepEqual(r, []);
+});
+/* 四角の中の×印（天井点検口）の除去は入れていない（2026-12-08）：gen の×印除去を入れると
+ * 三井屋のブース便器の箱は真の寸法になるが、現況図の小便器 F12（582×703）の箱が
+ * 380×380 の手洗いに縮んで小便器が1つ減る。×印除去は小便器を守る手当てと一緒に見直す */

@@ -977,6 +977,42 @@ export const SYM_DICT = [
     "notes": "両側に椅子が並ぶ長いベンチ式の机。内側に分割線（脚・配線ダクト等）がある事が条件。寸法だけでは判定しない（needs_features）"
    },
    {
+    "origin": "rule",
+    "label": "人物ピクト付きデスク（実測）",
+    "size_range_mm": {
+     "short": [
+      650,
+      750
+     ],
+     "long": [
+      740,
+      830
+     ]
+    },
+    "aspect_range": [
+     1,
+     1.2
+    ],
+    "primitives": {
+     "arc_share": [
+      0,
+      0.05
+     ],
+     "closed_outline": true,
+     "inner_closed": null,
+     "divider_min": 10,
+     "straight_back": null
+    },
+    "med_rel": [
+     0.5,
+     1
+    ],
+    "notes": "日本モウルドの人物ピクト付きデスク4台の実測（2026-12-08、本体輪郭のみ：695×784・弧率0・線4本・線の粗さ0.829・内側の線16〜99本）。村中さんがチェックパック5 #190で「机」と確定した物（U43）。素の四角形だけの弱い証拠のため、表示は「素の四角」ガードで類似に落とす（寸法・弧率・線の粗さ・内側の線の本数で絞る）。空の四角（内側の線なし）・弧のある物は対象外。家具クラスタ経路で発火（arcShare必須）。",
+    "needs_features": [
+     "arcShare"
+    ]
+   },
+   {
     "origin": "measured",
     "label": "ベンチデスク一体型（CC0実測）",
     "source": {
@@ -2072,6 +2108,115 @@ export const SYM_DICT = [
     "needs_features": [
      "arcShare",
      "innerClosed"
+    ]
+   },
+   {
+    "origin": "rule",
+    "label": "回転丸椅子（実測）",
+    "size_range_mm": {
+     "short": [
+      580,
+      610
+     ],
+     "long": [
+      580,
+      610
+     ]
+    },
+    "aspect_range": [
+     0.9,
+     1.1
+    ],
+    "primitives": {
+     "arc_share": [
+      0.8,
+      0.95
+     ],
+     "closed_outline": true,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "med_rel": [
+     0,
+     0.15
+    ],
+    "notes": "日本モウルドの45°回転した椅子8脚の実測（2026-12-08、本体輪郭のみ：軸平行外形595×595・弧率0.88・角の丸み0.18〜0.21・線の粗さ0.029・線142本）。真の形は449×601で洗面器の寸法帯と重なるが、軸平行の外形は595×595の正方形。競合するサイドテーブル（600×600・弧率1.0）・洗濯機（600×600・弧率0.67）とは弧率で分かれる（真円・角形は対象外）。線の粗さで粗い直線だけの四角も外す。家具クラスタ経路で発火（arcShare必須）。机・デスク0.992との僅差は文脈（列）で決着する。",
+    "needs_features": [
+     "arcShare"
+    ]
+   },
+   {
+    "origin": "rule",
+    "label": "ラウンジ椅子（実測）",
+    "size_range_mm": {
+     "short": [
+      840,
+      920
+     ],
+     "long": [
+      850,
+      940
+     ]
+    },
+    "aspect_range": [
+     0.9,
+     1.1
+    ],
+    "primitives": {
+     "arc_share": [
+      0.4,
+      0.7
+     ],
+     "closed_outline": true,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "med_rel": [
+     0,
+     0.1
+    ],
+    "notes": "日本モウルドのラウンジ椅子1脚の実測（2026-12-08、本体輪郭のみ：880×895・弧率0.54・線の粗さ0.018・線219本）。浴槽の実測点（750×1700・762×1524）・流し台の帯とは寸法で分かれる。弧率0.7超の真円テーブル・0.4未満の角形は対象外。家具クラスタ経路で発火（arcShare必須）。",
+    "needs_features": [
+     "arcShare"
+    ]
+   },
+   {
+    "origin": "rule",
+    "label": "座った人の印（人＋椅子・実測）",
+    "size_range_mm": {
+     "short": [
+      590,
+      660
+     ],
+     "long": [
+      750,
+      830
+     ]
+    },
+    "aspect_range": [
+     1.1,
+     1.4
+    ],
+    "primitives": {
+     "arc_share": [
+      0.85,
+      1
+     ],
+     "closed_outline": true,
+     "inner_closed": null,
+     "divider_min": null,
+     "straight_back": null
+    },
+    "med_rel": [
+     0,
+     0.06
+    ],
+    "seg_min": 80,
+    "notes": "日本モウルドの人＋椅子の絵1件の実測（2026-12-08、本体輪郭のみ：623×789・弧率0.92・線の粗さ0.023・線248本）。座った人の絵（頭・体の曲線）と椅子が一体で描かれた印。洗面器（短辺570まで）・浴槽（短辺680〜）の帯とは寸法で分かれる。弧率0.85未満・粗い線・線80本未満の物は対象外（流し台などの矩形と区別する）。家具クラスタ経路で発火（arcShare必須）。",
+    "needs_features": [
+     "arcShare"
     ]
    }
   ]
