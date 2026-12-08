@@ -11,6 +11,8 @@ const SHORT_SEG = 0.08; /* これより短い線は「曲線の近似」と見�
 
 const q3 = v => Math.round(v * 1000) / 1000;
 const segLen = s => Math.hypot(s[2] - s[0], s[3] - s[1]);
+const TOILET_ROW_MIN = 3; /* 便器・小便器の列と見る中心の数。3個以上で落とす：2個の列（小便器列の帯など）は
+ * 無分類で表示に出ないため残し、机と誤認したブース列（便器3個）だけを消す。2にすると2個の列も消える。 */
 const SPLIT_LEN = 1.0; /* これ以上の長さの線を外して分け直す時の境目（m）。机・椅子が長い線で壁や他の家具と
  * つながって1つの塊になった時、その長い線を外すと元の形が分かれる（kaku_generation の split と同じ考え）。
  * ただし外した後で有効なかたまりが1つもできなければ、元の塊をそのまま使う。
@@ -167,6 +169,21 @@ export function detectFurniture(segs, fixtures = [], doors = []) {
       const area = w * h, iou = (ix * iy) / (area + (fx1 - fx0) * (fy1 - fy0) - ix * iy || 1);
       if (iou > 0.35) { dup = true; break; }
     }
+    /* 便器・小便器の列を包む集まりは家具ではない（試作2・絞り込み版）。
+     * 三井屋 sample5：便器ブース3個分の線が1つの集まりになり、中心が便器の箱の
+     * 隙間に落ちて上の重なり判定をすり抜け、ベンチデスク hit 0.984 になった。
+     * 数えるのは種類が分かる便器・小便器（f.t が 'toilet'/'urinal'）の中心だけ。
+     * 種類が分からない器具（t が無い・'other'・'unknown' 等）は数えない。
+     * 洗面器（sink）・カウンター（counter/trough）・流し（slop）・浴槽（bath）も
+     * 数えないので、洗面器が2つ載るカウンターのような家具候補は残る。 */
+    let tuCount = 0;
+    for (const f of fixtures || []) {
+      if (!f || !f.b || (f.t !== 'toilet' && f.t !== 'urinal')) continue;
+      const fcx = (Math.min(f.b[0], f.b[2]) + Math.max(f.b[0], f.b[2])) / 2;
+      const fcy = (Math.min(f.b[1], f.b[3]) + Math.max(f.b[1], f.b[3])) / 2;
+      if (fcx >= x0 && fcx <= x1 && fcy >= y0 && fcy <= y1) tuCount++;
+    }
+    if (tuCount >= TOILET_ROW_MIN) dup = true;
     if (dup) continue;
     /* ドア（扉の線＋開く円弧）の近くは椅子などと間違えやすいので出さない。ただし、ブースの便器・SK も必ずドアのそばに
        あるので、ドアのそばでも、かたまりの線がドアの部品（開く円弧の上・吊り元から出る扉の板）でできていない物は残す

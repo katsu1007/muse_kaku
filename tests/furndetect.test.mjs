@@ -249,3 +249,81 @@ test('split：分け直しの破片の衛生器具の確定は類似に落とす
   assert.equal(chairSplit.category, '椅子');
   assert.equal(chairSplit.verdict, 'hit');
 });
+
+/* 便器・小便器の列を包む集まりは家具ではない（試作2・2026-12-08） */
+const boothRowSegs = () => {
+  const s = [];
+  for (const [x, y] of [[0, 0], [1.4, 0], [2.8, 0]]) s.push(...rect(x, y, 0.55, 0.67));
+  s.push(...line(0.55, 0.67, 1.4, 0.67), ...line(1.95, 0.67, 2.8, 0.67));
+  s.push(...line(3.35, 0.67, 4.5, 0.67), ...line(4.5, 0.67, 4.5, 0));
+  return s;
+};
+const boothFixtures = (t) => [
+  { t, b: [0, 0, 0.55, 0.67] },
+  { t, b: [1.4, 0, 1.95, 0.67] },
+  { t, b: [2.8, 0, 3.35, 0.67] },
+];
+
+test('便器ブースの列：便器3個を包む集まりは家具に出さない（三井屋 U14・U15）', () => {
+  const got = detectFurniture(boothRowSegs(), boothFixtures('toilet'), []);
+  assert.equal(got.length, 0);
+});
+
+test('便器ブースの列：小便器3個を包む集まりも家具に出さない', () => {
+  const got = detectFurniture(boothRowSegs(), boothFixtures('urinal'), []);
+  assert.equal(got.length, 0);
+});
+
+test('便器ブースの列：種類が洗面器なら落とさない（器具の種類で絞る）', () => {
+  const got = detectFurniture(boothRowSegs(), boothFixtures('sink'), []);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].long, 4500);
+});
+
+test('便器ブースの列：種類が分からない器具なら落とさない（一律に消さない）', () => {
+  const unknown = boothFixtures('unknown');
+  const noType = boothFixtures('toilet').map(({ b }) => ({ b }));
+  assert.equal(detectFurniture(boothRowSegs(), unknown, []).length, 1);
+  assert.equal(detectFurniture(boothRowSegs(), noType, []).length, 1);
+  assert.equal(detectFurniture(boothRowSegs(), [], []).length, 1);
+});
+
+test('洗面器が2つ載るカウンターは残る（sink は数えない）', () => {
+  const s = [...rect(0, 0, 1.4, 0.45)];
+  for (const cx of [0.35, 1.05]) {
+    const r = 0.15, cy = 0.225;
+    let px = cx + r, py = cy;
+    for (let k = 1; k <= 12; k++) {
+      const a = Math.PI * 2 * k / 12, nx = cx + r * Math.cos(a), ny = cy + r * Math.sin(a);
+      s.push([px, py, nx, ny]); px = nx; py = ny;
+    }
+  }
+  const fixtures = [
+    { t: 'sink', b: [0.2, 0.075, 0.5, 0.375] },
+    { t: 'sink', b: [0.9, 0.075, 1.2, 0.375] },
+  ];
+  const got = detectFurniture(s, fixtures, []);
+  const counter = got.find(c => c.long === 1400 && c.short === 450);
+  assert.ok(counter, 'counter cluster should survive');
+});
+
+test('本物のベンチ机は残る（便器が無ければ落とさない）', () => {
+  const s = [...rect(0, 0, 3.0, 0.8), ...line(1.0, 0.05, 1.0, 0.75), ...line(2.0, 0.05, 2.0, 0.75)];
+  const got = verdicts(s, [], []);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].r.verdict, 'hit');
+  assert.equal(got[0].r.category, '机・デスク');
+});
+
+test('本物の椅子は残る（便器が無ければ落とさない）', () => {
+  const got = verdicts(chairLines(0, 0), [], []);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].r.category, '椅子');
+});
+
+test('便器ブースの列：便器が2個だけなら残す（3個以上で落とす）', () => {
+  const two = boothFixtures('toilet').slice(0, 2);
+  const got = detectFurniture(boothRowSegs(), two, []);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].long, 4500);
+});
