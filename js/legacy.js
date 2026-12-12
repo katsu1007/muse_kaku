@@ -284,9 +284,10 @@ export function roomOpenRuns(faceIds, plan, open) {
     const inner = [0.1, 0.2, 0.35].some(o => { const x = mx + run.n[0] * o, y = my + run.n[1] * o; return faceIds.some(j => { if (j === i) return false; const f = plan.faces.find(z => z.i === j); return f && pip(x, y, f.poly); }); });
     if (inner) return;
     /* 垂れ壁の区間（plan.hangWalls）に重なる扉の無い開口は hang（下がり寸法）を付けて返す。
-     * 数量側（calc.js）は、その区間を全高で引かず「長さ×下がり」を壁として数える */
+     * 数量側（calc.js）は、その区間を全高で引かず「長さ×下がり」を壁として数える。
+     * 窓の型の採用で付いた高さ（run.winH。設計3）もそのまま渡す（calc.js が幅×winH で引く） */
     const hang = run.ty === 'd' ? 0 : hangOfRun(run, hw);
-    out.push({ ty: run.ty, len: run.len, ...(hang > 0 ? { hang } : {}) });
+    out.push({ ty: run.ty, len: run.len, ...(hang > 0 ? { hang } : {}), ...(typeof run.winH === 'number' && run.winH > 0 ? { winH: run.winH } : {}) });
   }));
   return out;
 }

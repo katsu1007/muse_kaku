@@ -32,8 +32,9 @@ import { sheetFixtureCounts } from './sheets.js';
 import { analyzeHangWalls } from './hangwall.js';
 import { detectOpenings } from './openings.js';
 import { countElectrical, ELEC_KIND_LABEL } from './eleccount.js';
-import { buildReviewQueue, fixtureState, typeCandidates, carryFixtureDecisions, carryOpenDecisions, fxFingerprint, furnFingerprint, openFingerprint, rejectedOpenFingerprints, withFxDecision, withFurnDecision, withFaceDecision, withOpenDecision, withFinDecision, openDecision, finDecision, fxDecision, furnDecision, faceDecision, rejectedFxKeys, CATEGORY_TYPE, matchPastVerdicts, pastFurnKey, symPreviewLabel } from './review.js';
+import { buildReviewQueue, fixtureState, typeCandidates, carryFixtureDecisions, carryOpenDecisions, carryWallDecisions, fxFingerprint, furnFingerprint, openFingerprint, wallFingerprint, rejectedOpenFingerprints, withFxDecision, withFurnDecision, withFaceDecision, withOpenDecision, withWallDecision, withFinDecision, openDecision, wallDecision, finDecision, fxDecision, furnDecision, faceDecision, rejectedFxKeys, CATEGORY_TYPE, matchPastVerdicts, pastFurnKey, symPreviewLabel } from './review.js';
 import { proposeTableTags, summarizeFinishTags, finishTagListHtml } from './finishtag.js';
+import { parseLegendRows, measureWalls, matchWallTypes, matchOpenTypes, typeChoiceOf, fittingRowKind, LEGEND_KIND_LABEL } from './legendtype.js';
 import { PAST_VERDICTS } from './pastverdicts.js';
 import { USES, DEF_LM, needCount, pitchFor, luxOf, wirePlan, cableQty, pip, polyD } from './lighting.js';
 /* iPhone・iPad では、選べるファイルの種類を絞ると .jww・.jwc・.dxf が灰色になって選べない（iPhone がこの拡張子を知らないため）。
@@ -1025,6 +1026,342 @@ function removeAdoptedOpenRun(d, c) {
   return fis;
 }
 
+/* ---------- 凡例・建具表からの型付け（設計3・js/legendtype.js） ----------
+ * drawing.legend（表の行）・drawing.wallTypes（壁1件ごとの型）・drawing.openTypes
+ * （開口1件ごとの型）は読み込み時に作る（下の読み込みの段）。ここは、型の質問の
+ * 材料と、型の判断の書き込み（review.open の type 欄・review.wall）を集める。
+ * review.open の rec.t は種類（ドア／窓／切れ目）のままにし、型名は別の欄
+ * rec.type（＋符号 rec.typeCode・型を決めた印 rec.typeSet）に入れる。
+ * 判断が無い時は、呼び出し側の数字が従来と1つも変わらない（判断ゼロ不変）。 */
+
+/* 窓の型の採用で控除ランに付ける高さ（設計3・sw.102からの持ち越し）。
+ * 建具表の行から読んだ高さ H（m）。窓の型の時だけ。H が天井高を超える時は
+ * calc.js の runA が天井高で頭打ちにする。ドアの型・行が無い型は null */
+function winHForType(legend, rec) {
+  if (!rec || !rec.type) return null;
+  const ch = typeChoiceOf(legend, rec.typeCode || rec.type);
+  if (!ch || ch.none || ch.kind !== 'window') return null;
+  return (typeof ch.h === 'number' && ch.h > 0) ? ch.h : null;
+}
+
+/* 控除ラン（drawing.open）に winH を付ける・外す。指紋で照合する（内壁の
+ * 両側のランは同じ指紋なので、両方に付く）。付けた・外した面の番号を返す。
+ * winH が null の時は winH を外す */
+function setRunWinH(d, fp, winH) {
+  if (!d || !d.open || !fp) return [];
+  const fis = [];
+  Object.keys(d.open).forEach(fi => {
+    let changed = false;
+    (d.open[fi] || []).forEach(r => {
+      if (r && openFingerprint(r) === fp) {
+        if (winH) { if (r.winH !== winH) { r.winH = winH; changed = true; } }
+        else if ('winH' in r) { delete r.winH; changed = true; }
+      }
+    });
+    if (changed) fis.push(+fi);
+  });
+  return fis;
+}
+
+/* 採用で足したラン（src 'review'・候補と同じ区間・同じ幅）に winH を付ける・外す。
+ * addAdoptedOpenRun の後に呼ぶ（addAdoptedOpenRun の引数は変えない。
+ * tests/review102.test.mjs が (d, c, typeT) の形で抜き出しているため）。
+ * removeAdoptedOpenRun と同じ区間の照合（a・b・len をmmに丸める）。
+ * winH が null の時は winH を外す */
+function setAdoptedRunWinH(d, c, winH) {
+  if (!d || !d.open || !c || !c.a || !c.b) return [];
+  const same = r => r && r.src === 'review' && r.a && r.b
+    && Math.round(r.a[0] * 1000) === Math.round(c.a[0] * 1000) && Math.round(r.a[1] * 1000) === Math.round(c.a[1] * 1000)
+    && Math.round(r.b[0] * 1000) === Math.round(c.b[0] * 1000) && Math.round(r.b[1] * 1000) === Math.round(c.b[1] * 1000)
+    && Math.round((r.len || 0) * 1000) === Math.round((c.len || 0) * 1000);
+  const fis = [];
+  Object.keys(d.open).forEach(fi => {
+    let changed = false;
+    (d.open[fi] || []).forEach(r => {
+      if (!same(r)) return;
+      if (winH) { if (r.winH !== winH) { r.winH = winH; changed = true; } }
+      else if ('winH' in r) { delete r.winH; changed = true; }
+    });
+    if (changed) fis.push(+fi);
+  });
+  return fis;
+}
+
+/* 読み直しの引き継ぎで、採用で移った候補の控除ランを足し直す（設計3）。
+ * 型だけの判断（t が無く typeSet がある物）は、控除ランを足していないため
+ * 足し直さない（足すと、採用したはずの無い控除が増える）。
+ * t が無い・typeSet も無い物は「まとめて採用」の記録で、候補の種類で足す。
+ * 窓の型に高さ H がある時は、足し直したラン・残ったランに winH も付け直す */
+function reAddCarriedOpen(d, key, rec) {
+  if (!d || !rec || rec.d !== 'adopt') return;
+  if (key.startsWith('cand:')) {
+    const c = (d.openCand || [])[+key.slice(5)]; if (!c) return;
+    if (rec.t || !rec.typeSet) {
+      addAdoptedOpenRun(d, c, openAdoptType(rec.t, c));
+      const wh = winHForType(d.legend, rec); if (wh) setAdoptedRunWinH(d, c, wh);
+    }
+    return;
+  }
+  if (key.startsWith('run:')) { const wh = winHForType(d.legend, rec); if (wh) setRunWinH(d, key.slice(4), wh); }
+}
+
+/* 開口の型の提案（drawing.openTypes）をキーで引くための写し。
+ * drawing.openTypes が無い古い保存では空の写し（型の質問は出ない） */
+function openTypeMapOf(d) {
+  const m = new Map();
+  ((d && d.openTypes) || []).forEach(o => { if (o && o.key && !m.has(o.key)) m.set(o.key, o); });
+  return m;
+}
+
+/* 開口の型の質問の選択肢（設計3）。1位の型（提案）を先頭に、同じ種類（ドア／窓）の
+ * 建具表の行を先に並べる（最大4件）。最後に「型なしのまま」。
+ * 建具表の行が無い時は「型なしのまま」だけ（答えずに残すのが「分からない」）。
+ * ask の値は型名（凡例の行の名称）。rvDecide は typeChoiceOf で行に結び付ける */
+function openTypeAsk(d, prop, kind) {
+  /* 建具表の行のうち、符号も寸法も無い物は型の選択肢に出さない（例：三井屋の
+   * 仕様表の「扉及び枠塗装 ホワイト」は、建具の言葉があるため kind が fitting に
+   * なるが、型として選べる物ではない。符号か寸法がある行だけが型になる） */
+  const rows = ((d && d.legend && d.legend.rows) || []).filter(r => r && r.kind === 'fitting'
+    && (r.code || (r.dims && (r.dims.w != null || r.dims.h != null || r.dims.t != null))));
+  const choices = [];
+  const push = (value, label) => { if (value && !choices.some(c => c[0] === value)) choices.push([value, label || value]); };
+  if (prop && prop.type) push(prop.type);
+  const sameKind = rows.filter(r => kind && fittingRowKind(r) === kind);
+  const others = rows.filter(r => !sameKind.includes(r));
+  [...sameKind, ...others].slice(0, 4).forEach(r => push(r.name));
+  push('__none', '型なしのまま');
+  return choices;
+}
+
+/* 壁の型の質問の選択肢（設計3）。1位の型（提案）を先頭に、壁種の行を並べる
+ * （最大4件）。最後に「型なしのまま」。壁種の行が無い時は「型なしのまま」だけ */
+function wallTypeAsk(d, prop) {
+  const rows = ((d && d.legend && d.legend.rows) || []).filter(r => r && r.kind === 'wall');
+  const choices = [];
+  const push = (value, label) => { if (value && !choices.some(c => c[0] === value)) choices.push([value, label || value]); };
+  if (prop && prop.type) push(prop.type);
+  rows.slice(0, 4).forEach(r => push(r.name));
+  push('__none', '型なしのまま');
+  return choices;
+}
+
+/* 開口の型の質問の材料（設計3）。drawing.openTypes（読み込み時に作った提案）と
+ * drawing.review の判断から、キューに出す行を作る。
+ * 候補：種類が未決定（t が無い）で、型も未決定の物。種類が 'gap' の物は型が無いので出さない。
+ * 却下された開口は出さない（却下の判断が done に出るため）。
+ * 採用済みのラン（src 'review'）は出さない（型は候補の判断に付いているため）。
+ * 判断済み（型を決めた物）も decision 付きで返す（done に出すため）。
+ * drawing.openTypes が無い古い保存では空（型の質問は出ない）。
+ * 戻り値：[{ key, kind, len, b, state, typeName, typeTag, reason, counter, ask, decision, title }] */
+function openTypesOf(p) {
+  const d = p.drawing; if (!d || !d.plan) return [];
+  if (!Array.isArray(d.openTypes)) return [];
+  const R = d.review || {};
+  const props = openTypeMapOf(d);
+  const out = [];
+  const kindLabel = k => k === 'door' ? 'ドア' : k === 'window' ? '窓' : k === 'gap' ? '切れ目' : '開口';
+  const push = (key, kind, len, b, prop, decision) => {
+    const decided = !!(decision && decision.typeSet);
+    /* 確定（証拠2つ）の型は質問には出さない（設計§4）。型ありとして、種類の行の
+     * typeTag に出す。種類の採用と一緒に記録する（rvDecide の open／openrun の採用分岐） */
+    if (!decided && prop && prop.state === 'confirmed') return;
+    const typeName = decided ? decision.type : ((prop && prop.type) || null);
+    out.push({
+      key, kind, len, b, state: (prop && prop.state) || 'check',
+      typeName, typeTag: typeName || (kind === 'gap' ? null : 'none'),
+      reason: (prop && prop.why) || '',
+      counter: prop && prop.evidence ? `証拠：${prop.evidence.length ? prop.evidence.join('・') : 'なし'}` : '',
+      ask: decided ? null : openTypeAsk(d, prop, kind),
+      decision: decided ? decision : null,
+      title: `開口の型 ${kindLabel(kind)} 幅 ${len}m`,
+    });
+  };
+  (d.reader === 'v2' ? [] : (d.openCand || [])).forEach((c, idx) => {
+    const key = 'cand:' + idx;
+    const rec = openDecision(R, key);
+    if (rec && rec.d === 'reject') return;
+    if (rec && rec.t === 'gap') return;
+    const b = (c.a && c.b) ? [Math.min(c.a[0], c.b[0]), Math.min(c.a[1], c.b[1]), Math.max(c.a[0], c.b[0]), Math.max(c.a[1], c.b[1])] : null;
+    push(key, (rec && rec.t) || c.kind || 'gap', c.len, b, props.get(key) || null, rec);
+  });
+  const seenFp = new Set();
+  openRunsOf(d).forEach(r => {
+    if (!r || r.src === 'review') return;
+    const fp = openFingerprint(r);
+    if (!fp || seenFp.has(fp)) return;
+    seenFp.add(fp);
+    const key = 'run:' + fp;
+    const rec = openDecision(R, key);
+    if (rec && rec.d === 'reject') return;
+    const b = (r.a && r.b) ? [Math.min(r.a[0], r.b[0]), Math.min(r.a[1], r.b[1]), Math.max(r.a[0], r.b[0]), Math.max(r.a[1], r.b[1])] : null;
+    push(key, r.ty === 'd' ? 'door' : 'gap', r.len, b, props.get(key) || null, rec);
+  });
+  return out;
+}
+
+/* 壁の型の質問の材料（設計3）。drawing.wallTypes（読み込み時に作った帯の一覧）と
+ * drawing.review の判断から、帯ごとに出す行を作る。
+ * 帯の全部の壁が判断済みの時は decision 付きで返す（done に出すため）。
+ * drawing.wallTypes が無い古い保存では空（型の質問は出ない）。
+ * 戻り値：[{ key: 'band:<mm>', band, keys: ['wall:<指紋>', ...], b, state, typeName, typeTag, reason, counter, ask, decision, title, count }] */
+function wallTypesOf(p) {
+  const d = p.drawing; if (!d || !d.plan) return [];
+  const R = d.review || {};
+  const wt = d.wallTypes || null;
+  if (!wt || !Array.isArray(wt.walls) || !Array.isArray(wt.bands)) return [];
+  const byIdx = new Map(wt.walls.map(w => [w.idx, w]));
+  return wt.bands.map(bd => {
+    const walls = (bd.walls || []).map(idx => byIdx.get(idx)).filter(Boolean);
+    const fps = walls.map(w => 'wall:' + w.fp).filter(k => k !== 'wall:null' && k !== 'wall:');
+    const recs = fps.map(k => ({ k, rec: wallDecision(R, k) }));
+    const undecided = recs.filter(x => !(x.rec && x.rec.typeSet));
+    const decided = recs.filter(x => x.rec && x.rec.typeSet);
+    const prop = walls[0] || null;
+    /* 決めた壁が1つでもあれば、その型（型なしのまま＝null も含む）が帯の型。
+     * 決めた壁が無ければ提案の型。帯の中で型が割れている時は先頭の物を出す */
+    const typeName = decided.length ? decided[0].rec.type : ((prop && prop.type) || null);
+    const allDecided = walls.length > 0 && undecided.length === 0;
+    const rep = (undecided[0] ? walls.find(w => 'wall:' + w.fp === undecided[0].k) : walls[0]) || null;
+    return {
+      key: 'band:' + bd.band, band: bd.band,
+      keys: allDecided ? fps : undecided.map(x => x.k),
+      b: (rep && rep.box) || null,
+      state: (prop && prop.state) || 'check',
+      typeName, typeTag: typeName || 'none',
+      reason: (prop && prop.why) || '',
+      counter: prop && prop.state === 'near' ? '証拠は厚さだけです' : '',
+      ask: allDecided ? null : wallTypeAsk(d, prop),
+      decision: allDecided && decided.length ? { d: 'adopt', type: typeName, typeSet: true, at: decided[0].rec.at } : null,
+      title: `壁の型（測った距離 ${bd.band}mm・${walls.length}件）`,
+      count: walls.length,
+    };
+  }).filter(row => row.count > 0);
+}
+
+/* 開口の型の採用（設計3）。キーは 'cand:<idx>'（候補）か 'run:<指紋>'（控除ラン）。
+ * 型名は別の欄 rec.type（＋符号 rec.typeCode・型を決めた印 rec.typeSet）に入れる。
+ * rec.t は種類（ドア／窓／切れ目）のまま（型の採用で種類は変えない。ただし種類が
+ * 未決定で、型の種類（ドア／窓）が分かる時は、種類も一緒に決める）。
+ * 候補を採用した時（種類が決まった時）は、控除ランも足し直す（窓の型に高さ H が
+ * あれば winH を付ける）。ランの型の採用は、ランに winH を付け直す。
+ * typeName '__none' は「型なしのまま」（type null・typeSet true）。
+ * d.review と d.open を書き換える（呼び出し側は refreshOpenRuns と draw をする） */
+function adoptOpenType(d, key, typeName, now) {
+  if (!d || typeof key !== 'string') return;
+  const ch = typeName === '__none' ? { none: true } : typeChoiceOf(d.legend, typeName);
+  const type = ch && ch.none ? null : (ch ? ch.name : (typeName || null));
+  const typeCode = ch && !ch.none ? (ch.code || null) : null;
+  if (key.startsWith('cand:')) {
+    const idx = +key.slice(5);
+    const c = (d.openCand || [])[idx]; if (!c) return;
+    const old = openDecision(d.review, key);
+    if (old && old.d === 'reject') return;
+    const rec = { ...(old || {}), d: 'adopt', type, typeCode, typeSet: true, at: now, fp: (old && old.fp) || openFingerprint(c) };
+    if (!rec.t && ch && !ch.none && ch.kind) rec.t = ch.kind;
+    d.review = withOpenDecision(d.review, key, rec);
+    if (rec.t && rec.t !== 'gap') {
+      removeAdoptedOpenRun(d, c);
+      addAdoptedOpenRun(d, c, rec.t);
+      if (rec.t === 'window') setAdoptedRunWinH(d, c, winHForType(d.legend, rec));
+    }
+    return;
+  }
+  if (key.startsWith('run:')) {
+    const fp = key.slice(4);
+    const old = openDecision(d.review, key);
+    if (old && old.d === 'reject') return;
+    const rec = { ...(old || {}), d: 'adopt', type, typeCode, typeSet: true, at: now, fp };
+    d.review = withOpenDecision(d.review, key, rec);
+    setRunWinH(d, fp, winHForType(d.legend, rec));
+    return;
+  }
+}
+
+/* 開口の型の取り消し（設計3）。型の欄（type・typeCode・typeSet）だけを消す。
+ * 種類（t）は残す。候補を採用済みの時は、控除ランを winH 無しで足し直す。
+ * 型だけの記録（t が無い物）は、記録そのものを消す */
+function undoOpenType(d, key) {
+  if (!d || typeof key !== 'string') return;
+  const old = openDecision(d.review, key);
+  if (!old || !old.typeSet) return;
+  if (key.startsWith('cand:')) {
+    const idx = +key.slice(5);
+    const c = (d.openCand || [])[idx];
+    const rec = { ...old };
+    delete rec.type; delete rec.typeCode; delete rec.typeSet;
+    d.review = withOpenDecision(d.review, key, (rec.t || rec.d === 'reject') ? rec : null);
+    if (c && old.d === 'adopt' && old.t && old.t !== 'gap') { removeAdoptedOpenRun(d, c); addAdoptedOpenRun(d, c, old.t); }
+    return;
+  }
+  if (key.startsWith('run:')) {
+    const fp = key.slice(4);
+    const rec = { ...old };
+    delete rec.type; delete rec.typeCode; delete rec.typeSet;
+    d.review = withOpenDecision(d.review, key, rec.d ? rec : null);
+    setRunWinH(d, fp, null);
+    return;
+  }
+}
+
+/* 開口の型の質問での「却下」（設計3）。開口そのものを却下する（種類の質問の
+ * 却下と同じ）。採用済みの候補は控除ランも消す。ランの winH も外す */
+function rejectOpenType(d, key, now) {
+  if (!d || typeof key !== 'string') return;
+  if (key.startsWith('cand:')) {
+    const idx = +key.slice(5);
+    const c = (d.openCand || [])[idx];
+    const old = openDecision(d.review, key);
+    if (old && old.d === 'adopt' && old.t && old.t !== 'gap' && c) removeAdoptedOpenRun(d, c);
+    d.review = withOpenDecision(d.review, key, { d: 'reject', at: now, fp: c ? openFingerprint(c) : null });
+    return;
+  }
+  if (key.startsWith('run:')) {
+    const fp = key.slice(4);
+    setRunWinH(d, fp, null);
+    d.review = withOpenDecision(d.review, key, { d: 'reject', at: now, fp });
+    return;
+  }
+}
+
+/* 壁の型の採用（設計3）。キーは 'wall:<指紋>'。型名を rec.type（＋符号 rec.typeCode・
+ * 型を決めた印 rec.typeSet）に入れる。typeName '__none' は「型なしのまま」。
+ * 元の review は書き換えず、新しい review を返す（withWallDecision と同じ形） */
+function adoptWallType(review, key, typeName, legend, now) {
+  if (typeof key !== 'string' || !key.startsWith('wall:')) return review;
+  const ch = typeName === '__none' ? { none: true } : typeChoiceOf(legend, typeName);
+  const type = ch && ch.none ? null : (ch ? ch.name : (typeName || null));
+  const typeCode = ch && !ch.none ? (ch.code || null) : null;
+  return withWallDecision(review, key, { d: 'adopt', type, typeCode, typeSet: true, at: now });
+}
+
+/* 確認リストの図面の行：凡例・建具表の読み取り結果（設計3）。
+ * 表の行の一覧（符号・名称・寸法）と、読めなかった表。表の場所が分かる行は
+ * ボタン（タップで表へ飛ぶ。data-legendlink は sw.100 の仕組みと同じ番号）。
+ * 読めなかった表は赤文字で「読めませんでした」と出す。古い保存（legend が無い）では出さない */
+function legendTypeRowsHtml(d) {
+  const L = (d && d.legend) || null;
+  if (!L || !Array.isArray(L.rows)) return '';
+  const c = L.counts || {};
+  const head = `<div class="small muted" style="margin-top:6px">凡例・建具表の読み取り：${L.rows.length}行（建具表 ${c.fitting || 0}行／壁種 ${c.wall || 0}行／仕上表 ${c.finish || 0}行／その他 ${c.other || 0}行）</div>`;
+  const mm = v => `${Math.round(v * 1000)}`;
+  const rows = L.rows.map(r => {
+    const kindLabel = LEGEND_KIND_LABEL[r.kind] || 'その他';
+    const dims = r.dims || {};
+    const dimTxt = [dims.w != null ? `W${mm(dims.w)}` : '', dims.h != null ? `H${mm(dims.h)}` : '', dims.t != null ? `t${mm(dims.t)}` : ''].filter(Boolean).join(' ');
+    const body = `<span>${kindLabel}</span><b>${esc(r.code ? r.code + ' ' : '')}${esc(r.name || '')}</b><span class="muted" style="flex:1">${esc(dimTxt)}</span>`;
+    return r.table
+      ? `<button class="btn sm" data-legendlink="${r.legendIdx}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px">${body}</button>`
+      : `<div class="row small" style="gap:8px;margin-top:6px">${body}</div>`;
+  }).join('');
+  const un = (L.unreadable || []).map(u => {
+    const b = u.table || null;
+    const btn = b ? `<button class="btn sm" data-zoombox="${b.join(',')}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px">` : '<div class="row small" style="gap:8px;margin-top:6px">';
+    const end = b ? '</button>' : '</div>';
+    return `${btn}<span>表</span><b style="color:var(--bad)">読めませんでした</b><span class="muted" style="flex:1">${esc(u.reason)}。表の場所へ飛びます</span>${end}`;
+  }).join('');
+  return head + rows + un;
+}
+
 /* 仕上げタグの判断の書き込み（設計4）。キー：タグ名。adopt はタグ名を t にも記録する
  * （設計1「仕上げタグ1件ごとの判断。採用時はタグ名を記録する」）。
  * act が adopt／reject／undo 以外の時は、何もしない */
@@ -1125,22 +1462,40 @@ function reviewCtx(p) {
       decision: faceDecision(R, f.i), off: !!((d.faceOff || {})[f.i]), inRoom: roomFaces.has(f.i) };
   });
   /* 開口の候補（js/openings.js の candidates）。v2 の区画に差し替えている間は、
-   * 面の番号が合わないので出さない（旧 openCandRowsHtml と同じ条件） */
-  const opens = (d.reader === 'v2' ? [] : (d.openCand || [])).map((c, idx) => ({
-    idx, kind: c.kind, cx: c.cx, cy: c.cy, len: c.len, a: c.a, b: c.b, ev: c.ev, why: c.why,
-    decision: openDecision(R, 'cand:' + idx), fp: openFingerprint(c) }));
+   * 面の番号が合わないので出さない（旧 openCandRowsHtml と同じ条件）。
+   * 型（設計3）：drawing.openTypes が無い古い保存では typeTag は null で、
+   * 行の表示は従来と全く同じ（型なしの赤文字は出ない） */
+  const typesOn = Array.isArray(d.openTypes);
+  const otMap = openTypeMapOf(d);
+  const openTypeOf = (key, kind) => {
+    if (!typesOn) return { typeName: null, typeTag: null };
+    const rec = openDecision(R, key);
+    const prop = otMap.get(key) || null;
+    const typeName = rec && rec.typeSet ? rec.type : ((prop && prop.type) || null);
+    return { typeName, typeTag: typeName || (kind === 'gap' ? null : 'none') };
+  };
+  const opens = (d.reader === 'v2' ? [] : (d.openCand || [])).map((c, idx) => {
+    const tt = openTypeOf('cand:' + idx, c.kind || 'gap');
+    return {
+      idx, kind: c.kind, cx: c.cx, cy: c.cy, len: c.len, a: c.a, b: c.b, ev: c.ev, why: c.why,
+      decision: openDecision(R, 'cand:' + idx), fp: openFingerprint(c), typeName: tt.typeName, typeTag: tt.typeTag };
+  });
   /* 開口の控除ラン（生の drawing.open の全ラン。却下された物も含む：却下された物が
    * 判断済みに出るため）。判断のキーは指紋形 'run:<指紋>'（位置 ri では引かない：
    * 候補の採用でランが足されると ri がずれるため。sw.102 の位置ずれバグの直し） */
   const openRuns = openRunsOf(d).map((r, ri) => {
     const fp = openFingerprint(r);
+    const tt = fp ? openTypeOf('run:' + fp, r.ty === 'd' ? 'door' : 'gap') : { typeName: null, typeTag: null };
     return {
       fi: r.fi, ty: r.ty, len: r.len, a: r.a, b: r.b, ev: r.ev, src: r.src,
-      decision: fp ? openDecision(R, 'run:' + fp) : null, fp };
+      decision: fp ? openDecision(R, 'run:' + fp) : null, fp, typeName: tt.typeName, typeTag: tt.typeTag };
   });
+  /* 開口の型の質問（設計3）・壁の型の質問（設計3） */
+  const opentype = openTypesOf(p);
+  const wall = wallTypesOf(p);
   /* 仕上げタグの提案（設計4）。人のタグがある部屋の提案は出さない（人の選択が勝つ） */
   const finProps = finProposalsOf(p);
-  return { fixtures, furn, faces, opens, openRuns, fin: finProps.fin, finUnmatched: finProps.unmatched, fixNames: FIX_NAMES, countableTypes: Object.keys(FIX_ITEMS) };
+  return { fixtures, furn, faces, opens, openRuns, opentype, wall, fin: finProps.fin, finUnmatched: finProps.unmatched, fixNames: FIX_NAMES, countableTypes: Object.keys(FIX_ITEMS) };
 }
 
 const rvqCache = new WeakMap();
@@ -1317,25 +1672,39 @@ function reviewBlock(p) {
   const scalePending = sc.state === 'unverified' || sc.state === 'mismatch';
   const remaining = q.remaining + (scalePending ? 1 : 0);
   const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), elecRows = elecRowsHtml(d), legendRows = legendRowsHtml(d), coverageRows = coverageRowsHtml(d), groupDiagRows = groupDiagRowsHtml(d);
+  /* 凡例・建具表の読み取り結果（設計3）。表の行の一覧と、読めなかった表。
+   * typeof のガードは、旧 tests/review102.test.mjs・review103.test.mjs が
+   * reviewBlock を抜き出して eval するため（legendTypeRowsHtml は渡されない。
+   * 古い保存では legend が無く、ここは '' になる） */
+  const legendTypeRows = typeof legendTypeRowsHtml === 'function' ? legendTypeRowsHtml(d) : '';
   /* 仕上表の行は読めたが部屋に結び付けられなかった物（設計4。提案として部屋に付けず、
    * ここにだけ出す。表の場所へ飛ぶボタンは凡例の紐付けの行と同じ data-legendlink） */
   const finNote = (q.finUnmatched && q.finUnmatched.length) ? `<div class="small" style="margin-top:10px"><button class="btn sm" data-legendlink="${q.finUnmatched[0].legendIdx}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left"><span style="flex:1"><b>仕上表の行 ${q.finUnmatched.length}件が読めましたが、部屋に結び付けられませんでした</b><br><span class="muted">${esc(q.finUnmatched[0].why)}。仕上げは部屋ごとに選んでください。表の場所へ飛びます</span></span></button></div>` : '';
-  if (!remaining && !q.done.length && !(q.counts && q.counts.dropped) && !scaleRow && !hangRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows && !finNote) return '';
+  if (!remaining && !q.done.length && !(q.counts && q.counts.dropped) && !scaleRow && !hangRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows && !finNote && !legendTypeRows) return '';
   const pill = st => st === 'check' ? '<span class="pill" style="border:1px solid var(--bad);color:var(--bad)">要確認</span>'
     : st === 'near' ? '<span class="pill warn">類似</span>' : '<span class="pill info">確定</span>';
-  /* 仕上げタグの提案は「承認」「却下」だけ（種類を変える画面は無い。タグ名は表の行の物） */
+  /* 型の表示（設計3）。型名があれば「型：名前」、型なしは赤文字で「型なし」。
+   * 型の対象外（切れ目など）は何も出さない */
+  const typeTagHtml = tag => tag === 'none' ? ' <span style="color:var(--bad)">型なし</span>' : tag ? ` <span>型：${esc(tag)}</span>` : '';
+  /* 仕上げタグの提案は「承認」「却下」だけ（種類を変える画面は無い。タグ名は表の行の物）
+   * 壁の型の質問は型の選択肢だけ（「却下」は出さない。型なしは「型なしのまま」で答える）。
+   * 開口の型の質問は型の選択肢＋「却下」（開口そのものを却下する。「ほかの種類」は無い） */
   const acts = it => it.kind === 'face'
     ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="face" data-rv-key="${it.key}">部屋にする</button><button class="btn sm" data-rv-act="name" data-rv-kind="face" data-rv-key="${it.key}">名前を付ける</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="face" data-rv-key="${it.key}">区画ではない</button>`
     : it.kind === 'fin'
       ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="fin" data-rv-key="${esc(it.key)}">承認</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="fin" data-rv-key="${esc(it.key)}">却下</button>`
     : it.kind === 'openrun'
       ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="openrun" data-rv-key="${it.key}">採用</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="openrun" data-rv-key="${it.key}">却下</button>`
+    : it.kind === 'walltype'
+      ? `${(it.ask || []).map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="walltype" data-rv-keys="${(it.keys || []).join(',')}" data-rv-t="${esc(tv)}">${esc(label)}</button>`).join('')}`
+    : it.kind === 'opentype'
+      ? `${(it.ask || []).map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="opentype" data-rv-key="${esc(it.key)}" data-rv-t="${esc(tv)}">${esc(label)}</button>`).join('')}<button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="opentype" data-rv-key="${esc(it.key)}">却下</button>`
     : it.ask
-      ? `${it.ask.map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${it.kind}" data-rv-key="${it.key}" data-rv-t="${tv}">${label}</button>`).join('')}${it.kind === 'open' ? '' : `<button class="btn sm" data-rv-act="type" data-rv-kind="${it.kind}" data-rv-key="${it.key}">ほかの種類</button>`}<button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${it.kind}" data-rv-key="${it.key}">却下</button>`
+      ? `${it.ask.map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${it.kind}" data-rv-key="${it.key}" data-rv-t="${esc(tv)}">${esc(label)}</button>`).join('')}${it.kind === 'open' ? '' : `<button class="btn sm" data-rv-act="type" data-rv-kind="${it.kind}" data-rv-key="${it.key}">ほかの種類</button>`}<button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${it.kind}" data-rv-key="${it.key}">却下</button>`
       : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${it.kind}" data-rv-key="${it.key}">採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${it.kind}" data-rv-key="${it.key}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${it.kind}" data-rv-key="${it.key}">却下</button>`;
   const qMark = qmark => qmark ? '<span class="pill" style="border:1px solid var(--warn);color:var(--warn)">？</span>' : '';
   const rowHtml = (it, qmark) => `<div class="row" style="gap:6px;align-items:flex-start;margin-top:6px">
-      <button class="btn sm" data-rv-act="zoom" data-rv-kind="${it.kind}" data-rv-key="${it.key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${qMark(qmark)}${pill(it.state)}<span style="flex:1"><b>${esc(it.title)}</b><br><span class="muted">${esc(it.reason)}</span>${it.counter ? `<br><span style="color:var(--warn)">${esc(it.counter)}</span>` : ''}</span></button>
+      <button class="btn sm" data-rv-act="zoom" data-rv-kind="${it.kind}" data-rv-key="${it.key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${qMark(qmark)}${pill(it.state)}<span style="flex:1"><b>${esc(it.title)}${typeTagHtml(it.typeTag)}</b><br><span class="muted">${esc(it.reason)}</span>${it.counter ? `<br><span style="color:var(--warn)">${esc(it.counter)}</span>` : ''}</span></button>
       <span class="row" style="gap:4px;flex:none">${acts(it)}</span></div>`;
   const rowStr = (rw, qmark) => {
     if (rw.type === 'item') return rowHtml(rw.item, qmark);
@@ -1343,11 +1712,11 @@ function reviewBlock(p) {
     const open = rvOpenSigs.has(rw.sig);
     const warnCls = rw.items.some(i => typeof i.counter === 'string' && i.counter) && rw.items[0] && rw.counter && /接戦/.test(rw.counter) ? ' style="border:1px solid var(--warn);border-radius:8px;padding:6px"' : '';
     return `<div${warnCls}><div class="row" style="gap:6px;align-items:flex-start;margin-top:6px">
-      <button class="btn sm" data-rv-act="zoom" data-rv-kind="${rw.kind}" data-rv-key="${rw.items[0].key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${qMark(qmark)}${pill(rw.state)}<span style="flex:1"><b>${esc(rw.title)} ほか（${rw.items.length}件）</b><br><span class="muted">${esc(rw.reason)}</span>${rw.counter ? `<br><span style="color:var(--warn)">${esc(rw.counter)}</span>` : ''}</span></button>
+      <button class="btn sm" data-rv-act="zoom" data-rv-kind="${rw.kind}" data-rv-key="${rw.items[0].key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${qMark(qmark)}${pill(rw.state)}<span style="flex:1"><b>${esc(rw.title)} ほか（${rw.items.length}件）${typeTagHtml(rw.typeTag)}</b><br><span class="muted">${esc(rw.reason)}</span>${rw.counter ? `<br><span style="color:var(--warn)">${esc(rw.counter)}</span>` : ''}</span></button>
       <span class="row" style="gap:4px;flex:none"><button class="btn sm" data-rv-act="expand" data-rv-sig="${esc(rw.sig)}">${open ? '閉じる' : '1件ずつ見る'}</button>${rw.kind === 'face'
         ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="face" data-rv-keys="${keys}">まとめて部屋にする</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="face" data-rv-keys="${keys}">まとめて却下</button>`
         : rw.items[0] && rw.items[0].ask
-          ? `${rw.items[0].ask.map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}" data-rv-t="${tv}">まとめて${label}</button>`).join('')}<button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`
+          ? `${rw.items[0].ask.map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}" data-rv-t="${esc(tv)}">まとめて${esc(label)}</button>`).join('')}<button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`
           : rw.kind === 'openrun'
             ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="openrun" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="openrun" data-rv-keys="${keys}">まとめて却下</button>`
             : rw.kind === 'fin'
@@ -1377,10 +1746,10 @@ function reviewBlock(p) {
   /* 提案にも質問にも出さなかった物は件数だけ出す（内訳は出さない） */
   const droppedHtml = (q.counts && q.counts.dropped > 0) ? `<div class="small muted" style="margin-top:6px">出さなかった物 ${q.counts.dropped}件</div>` : '';
   const moneyN = (q.tiers ? q.tiers.money : 0) + (scalePending ? 1 : 0);
-  const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span>${dn.decision.auto ? `<span class="pill info">${dn.decision.auto === 'template' ? '型の伝播で自動' : '過去の判定で自動'}</span>` : ''}<span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" data-rv-key="${dn.key}">取り消す</button></div>`).join('')}</div>` : '';
+  const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span>${dn.decision.auto ? `<span class="pill info">${dn.decision.auto === 'template' ? '型の伝播で自動' : '過去の判定で自動'}</span>` : ''}<span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" ${dn.keys ? `data-rv-keys="${dn.keys.join(',')}"` : `data-rv-key="${dn.key}"`}>取り消す</button></div>`).join('')}</div>` : '';
   return `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">確認</b>
     ${remaining ? `<span class="pill warn">残り ${remaining} 件</span>${moneyN > 0 && moneyN < remaining ? `<span class="pill">金額に直結 ${moneyN} 件</span>` : ''}<span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
-    ${scaleRow}${hangRows}${elecRows}${legendRows}${finNote}${coverageRows}${groupDiagRows}${questionHtml}${pendingHtml}${pendingLine}${moneyHtml}${faceHtml}${droppedHtml}${doneHtml}</div>`;
+    ${scaleRow}${hangRows}${elecRows}${legendRows}${legendTypeRows}${finNote}${coverageRows}${groupDiagRows}${questionHtml}${pendingHtml}${pendingLine}${moneyHtml}${faceHtml}${droppedHtml}${doneHtml}</div>`;
 }
 
 function dimSummary(d) {
@@ -2410,6 +2779,10 @@ function stepRooms(ctx) {
         /* 開口の引き継ぎの材料（古い控除ランと候補。指紋の完全一致で移す） */
         let prevOpenRuns = [], prevOpenCands = [];
         if (prevReview) { try { prevOpenRuns = openRunsOf(p.drawing); prevOpenCands = (p.drawing.openCand || []).slice(); } catch (e2) { prevOpenRuns = []; prevOpenCands = []; } }
+        /* 壁の型の引き継ぎの材料（古い壁の指紋。measureWalls で面の辺から測る。
+         * 新しい壁は読み込み後の wallTypes から取る） */
+        let prevWallFps = [];
+        if (prevReview) { try { prevWallFps = measureWalls({ faces: (p.drawing.plan && p.drawing.plan.faces) || [], segs: (p.drawing.plan && p.drawing.plan.segs) || [] }).walls.map(w => w.fp); } catch (e2) { prevWallFps = []; } }
         p.drawing = { fileName: (cad ? [cad] : files).map(f => f.name).join('、'), at: Date.now(), plan: res.plan, fixtures: cad ? res.fixtures : null, open: cad ? res.open : null, doors: cad ? (res.doorList || []) : [], doorPairs: cad ? (res.doorPairs || []) : [], fixG: cad ? res.fixG : '', fixGd: cad ? res.fixGd : '', dims, dimCheck, unitEst };
         if (prevScaleUser !== null) p.drawing.scaleUser = prevScaleUser;
         /* 開口の検出（第2段・js/openings.js）：openScan が拾えない「壁の線の上に重ねて描いた開口」を
@@ -2461,6 +2834,17 @@ function stepRooms(ctx) {
         /* 凡例の紐付け（js/legendlink.js）：仕様表・設備機器表の行とレイヤー名の対応付け。
          * 報告だけ（仕上げの自動割り当てはしない）。失敗しても読み込みは続ける */
         if (cad) { try { p.drawing.legendLinks = linkLegend({ equip: (p.drawing.analysis && p.drawing.analysis.equip) || [], regions: (p.drawing.analysis && p.drawing.analysis.regions) || [], texts: res.texts || [], layers: (res.lyr || {}).stats || [], analysis: p.drawing.analysis || null }); } catch (e2) { console.warn('凡例の紐付けに失敗', e2); } }
+        /* 凡例・建具表からの型付け（設計3・js/legendtype.js）：表の行の一覧（legend）・
+         * 壁1件ごとの型（wallTypes）・開口1件ごとの型（openTypes）を読み込み時に作る。
+         * 表が変われば作り直す（legendLinks の隣に置く）。失敗しても読み込みは続ける
+         * （型の質問が出ないだけで、読み取り・見積の数字は従来と変わらない） */
+        if (cad) { try {
+          const L = parseLegendRows({ rows: (p.drawing.legendLinks && p.drawing.legendLinks.rows) || [], regions: (p.drawing.analysis && p.drawing.analysis.regions) || [], texts: res.texts || [] });
+          p.drawing.legend = L;
+          const mw = measureWalls({ faces: res.plan.faces || [], segs: res.plan.segs || [] });
+          p.drawing.wallTypes = matchWallTypes({ walls: mw.walls, legend: L });
+          p.drawing.openTypes = matchOpenTypes({ cands: p.drawing.openCand || [], runs: openRunsOf(p.drawing), texts: res.texts || [], legend: L });
+        } catch (e2) { console.warn('凡例・建具表からの型付けに失敗', e2); } }
         /* 電気の拾い（js/eleccount.js）：電気の図だと分かった面の中だけで、電気レイヤーの
          * 記号を数えて覚える（確認リストに出すだけ。明細には入れない）。ふつうの平面図では
          * 発火せず、drawing.elec は {active:false} になる。材料（レイヤー名つきの線）は
@@ -2553,13 +2937,18 @@ function stepRooms(ctx) {
           carried.adoptFurn.forEach(af => { const c = (p.drawing.furn || [])[af.j]; if (!c) return;
             if (!allFixtures.some(x => x && x.src === 'review' && x.fromFurn === af.j)) { allFixtures.push({ b: af.b, t: af.t, src: 'review', fromFurn: af.j, edited: true }); p.drawing.fixtures = allFixtures; } });
           /* 開口の引き継ぎ（決め2=A を開口にも広げる）：形の指紋の完全一致＋両側とも
-           * 一意の時だけ移す。仕上げタグ・壁の判断は、行が無いので引き継がない。
+           * 一意の時だけ移す。仕上げタグの判断は、行が無いので引き継がない。
            * 採用で移った候補は、器具の adoptFurn と同じく、控除ランも足し直す
-           * （判断だけ移してランが無いと、採用したはずの控除が消えるため） */
+           * （判断だけ移してランが無いと、採用したはずの控除が消えるため）。
+           * 窓の型に高さ H がある時は、足し直したラン・残ったランに winH も付け直す */
           const carriedOpen = carryOpenDecisions(prevReview, prevOpenRuns, prevOpenCands, openRunsOf(p.drawing), (p.drawing.openCand || []));
           R.open = { ...carriedOpen.open };
-          Object.entries(carriedOpen.open).forEach(([k, rec]) => {
-            if (rec && rec.d === 'adopt' && k.startsWith('cand:')) { const c = (p.drawing.openCand || [])[+k.slice(5)]; if (c) addAdoptedOpenRun(p.drawing, c, openAdoptType(rec.t, c)); } });
+          Object.entries(carriedOpen.open).forEach(([k, rec]) => reAddCarriedOpen(p.drawing, k, rec));
+          /* 壁の型の引き継ぎ（設計3・決め2=A を壁にも広げる）：形の指紋の完全一致＋
+           * 両側とも一意の時だけ移す。壁の判断は、読み直しで辺が1本でも増減すると
+           * 指紋が変わるため、移らないことがある（その時は質問に戻る） */
+          const carriedWall = carryWallDecisions(prevReview, prevWallFps, (p.drawing.wallTypes && p.drawing.wallTypes.walls) || []);
+          R.wall = { ...carriedWall.wall };
           const prom = prevReview.promoted || [];
           if (prom.length && (p.drawing.polyFaces || []).length) {
             const pkey = P => (P || []).map(q => `${Math.round(q[0] * 1000)},${Math.round(q[1] * 1000)}`).join(';');
@@ -2573,7 +2962,7 @@ function stepRooms(ctx) {
             }
             p.drawing.polyFaces = left;
           }
-          if (Object.keys(R.fx).length || Object.keys(R.furn).length || Object.keys(R.open).length || (R.promoted && R.promoted.length)) p.drawing.review = R;
+          if (Object.keys(R.fx).length || Object.keys(R.furn).length || Object.keys(R.open).length || Object.keys(R.wall).length || (R.promoted && R.promoted.length)) p.drawing.review = R;
         } catch (e2) { console.warn('確認の判断の引き継ぎに失敗', e2); } }
         /* 過去の判定（チェックパック）による自動決着：引き継ぎで判断が付かなかった
          * 物のうち、チェックパックで村中さんが確定した物と指紋が完全一致した物を
@@ -2749,6 +3138,32 @@ function stepRooms(ctx) {
      * 指紋が取れないラン（a・b・len のどれかが無い物）は判断として書かない */
     if (kind === 'open' || kind === 'openrun') {
       const refreshOpenRuns = () => { if (!p.drawing.open) return; const plan = p.drawing.plan; p.rooms.forEach(r => { if (r.src === 'plan' && r.faces) r.openRuns = roomOpenRuns(r.faces, plan, effectiveOpen(p.drawing)); }); };
+      /* 型の自動付け（設計3）。d.openTypes が無い古い保存・旧テストの偽の drawing では
+       * prop は null になり、ここから先は1つも実行されない（判断ゼロ不変）。
+       * 確定（証拠2つ）の型だけを付ける。類似・要確認の型は型の質問で別に付ける。
+       * 先に型だけ決めていた時は、その型を残す（種類の採用で型が消えないように。
+       * 人が明示で決めた型は、提案より勝つ。gap の時は型を付けない）。
+       * winH は、決まった型名の建具表の行から読んだ窓の高さ H。行の名前で引く
+       * （rowIdx は凡例の行番号で、legend.rows の添字ではないため）。
+       * 行のドア／窓の別は、符号の略号か名称の言葉で見る。ここでは新しい
+       * トップレベルヘルパーは呼ばない（旧 tests/review102.test.mjs が rvDecide を
+       * 抜き出して eval するため） */
+      const typePropOf = key => (d.openTypes || []).find(o => o && o.key === key) || null;
+      const typeWinHOf = (prop, typeName) => {
+        const name = typeName || (prop && prop.type);
+        if (!name) return null;
+        const row = (d.legend && d.legend.rows || []).find(r => r && r.name === name) || null;
+        if (!row) return null;
+        const h = row.dims && row.dims.h;
+        if (!(typeof h === 'number' && h > 0)) return null;
+        const letters = ((row.code || '').match(/^[A-Za-z]+/) || [''])[0].toUpperCase();
+        const isWindow = ['WW', 'SW', 'SSW', 'AW', 'PW', 'FIX'].includes(letters) || /窓/.test(`${row.name || ''} ${row.spec || ''}`);
+        return isWindow ? h : null;
+      };
+      const clearRunWinH = fp => {
+        if (!fp) return;
+        Object.keys(d.open || {}).forEach(fi => (d.open[fi] || []).forEach(r => { if (r && openFingerprint(r) === fp && 'winH' in r) delete r.winH; }));
+      };
       if (act === 'undo') {
         keys.forEach(k => {
           if (kind === 'open') {
@@ -2761,6 +3176,8 @@ function stepRooms(ctx) {
             const fp = openFingerprint(r); if (!fp) return;
             const key = 'run:' + fp;
             const rec = openDecision(d.review, key); if (!rec) return;
+            /* 型の欄も消す。窓の型で付けた winH も外す */
+            clearRunWinH(fp);
             d.review = withOpenDecision(d.review, key, null);
           }
         });
@@ -2770,16 +3187,57 @@ function stepRooms(ctx) {
         keys.forEach(k => {
           if (kind === 'open') {
             const c = (d.openCand || [])[k]; if (!c) return;
-            d.review = withOpenDecision(d.review, 'cand:' + k, { d: 'adopt', ...(typeT ? { t: typeT } : {}), at: now, fp: openFingerprint(c) });
+            const prop = typePropOf('cand:' + k);
             /* 種類が無ければ候補の検出した種類で足す（「まとめて採用」は typeT 無し。
              * 種類を決めないと live ではランが足されず、読み直しでは 'g' で足されて
              * 控除が変わってしまうため） */
             const t = openAdoptType(typeT, c);
+            const rec = { d: 'adopt', ...(typeT ? { t: typeT } : {}), at: now, fp: openFingerprint(c) };
+            /* 確定の型は、種類の採用と一緒に付ける。型の別が採用した種類と食い違う
+             * 時は付けない（型の質問で別に付ける）。先に型だけ決めていた時は、その
+             * 型を残す（種類の採用で型が消えないように。人が明示で決めた型は、
+             * 提案より勝つ。gap の時は型を付けない） */
+            const old = openDecision(d.review, 'cand:' + k);
+            if (old && old.typeSet && t !== 'gap') {
+              rec.type = old.type; rec.typeCode = old.typeCode; rec.typeSet = true;
+            } else if (prop && prop.type && prop.state === 'confirmed' && (t === 'door' || t === 'window')
+              && (prop.typeKind == null || prop.typeKind === t)) {
+              rec.type = prop.type; rec.typeCode = prop.code || null; rec.typeSet = true;
+            }
+            d.review = withOpenDecision(d.review, 'cand:' + k, rec);
             if (t === 'door' || t === 'window' || t === 'gap') addAdoptedOpenRun(d, c, t);
+            /* 窓の型に建具表の行から読んだ高さ H がある時は、採用で足した控除ランに
+             * winH を付けて幅×H で引く（calc.js の runA が天井高で頭打ちにする） */
+            const winH = (t === 'window' && rec.typeSet) ? typeWinHOf(prop, rec.type) : null;
+            if (winH) {
+              Object.keys(d.open || {}).forEach(fi => (d.open[fi] || []).forEach(r => {
+                if (r && r.src === 'review' && r.a && r.b
+                  && Math.round(r.a[0] * 1000) === Math.round(c.a[0] * 1000) && Math.round(r.a[1] * 1000) === Math.round(c.a[1] * 1000)
+                  && Math.round(r.b[0] * 1000) === Math.round(c.b[0] * 1000) && Math.round(r.b[1] * 1000) === Math.round(c.b[1] * 1000)
+                  && Math.round((r.len || 0) * 1000) === Math.round((c.len || 0) * 1000)) r.winH = winH;
+              }));
+            }
           } else {
             const r = openRunsOf(d)[k]; if (!r) return;
             const fp = openFingerprint(r); if (!fp) return;
-            d.review = withOpenDecision(d.review, 'run:' + fp, { d: 'adopt', at: now, fp });
+            const prop = typePropOf('run:' + fp);
+            const rec = { d: 'adopt', at: now, fp };
+            /* 確定の型は、ランの種類と食い違わない時に付ける（'d' のランはドアの型・
+             * 'g' のランは窓の型だけ。型の別が分からない時は付ける）。窓の型に高さ H が
+             * ある時は winH も付ける。先に型だけ決めていた時は、その型を残す
+             * （人が明示で決めた型は、提案より勝つ） */
+            const okKind = r.ty === 'd' ? !prop || prop.typeKind !== 'window' : !prop || prop.typeKind !== 'door';
+            const oldRun = openDecision(d.review, 'run:' + fp);
+            if (oldRun && oldRun.typeSet) {
+              rec.type = oldRun.type; rec.typeCode = oldRun.typeCode; rec.typeSet = true;
+            } else if (prop && prop.type && prop.state === 'confirmed' && okKind) {
+              rec.type = prop.type; rec.typeCode = prop.code || null; rec.typeSet = true;
+            }
+            d.review = withOpenDecision(d.review, 'run:' + fp, rec);
+            const winH = rec.typeSet ? typeWinHOf(prop, rec.type) : null;
+            if (winH) {
+              Object.keys(d.open || {}).forEach(fi => (d.open[fi] || []).forEach(rr => { if (rr && openFingerprint(rr) === fp) rr.winH = winH; }));
+            }
           }
         });
         refreshOpenRuns(); rvAfterFx(); return;
@@ -2792,10 +3250,44 @@ function stepRooms(ctx) {
           } else {
             const r = openRunsOf(d)[k]; if (!r) return;
             const fp = openFingerprint(r); if (!fp) return;
+            /* 型の欄も消す。窓の型で付けた winH も外す */
+            clearRunWinH(fp);
             d.review = withOpenDecision(d.review, 'run:' + fp, { d: 'reject', at: now, fp });
           }
         });
         refreshOpenRuns(); rvAfterFx(); return;
+      }
+      return;
+    }
+    /* 開口の型の採用・却下・取り消し（設計3）。act=adopt は型名の選択
+     * （typeT は型名。'__none' は「型なしのまま」）。
+     * act=reject は開口そのものの却下（種類の質問の却下と同じ）。
+     * act=undo は型の欄だけを取り消す（種類は残す）。キーは個別／まとめてで
+     * keys に入る（まとめての時は複数）。ここで呼ぶヘルパーは旧テストの eval には
+     * 無いが、この分岐は旧テストでは呼ばれない（kind が 'opentype' の時のみ）。
+     * refresh は分岐内で定義する（既存の open 分岐と同じ形。hoist しないこと） */
+    if (kind === 'opentype') {
+      const refresh = () => { if (!p.drawing.open) return; const plan = p.drawing.plan; p.rooms.forEach(r => { if (r.src === 'plan' && r.faces) r.openRuns = roomOpenRuns(r.faces, plan, effectiveOpen(p.drawing)); }); };
+      if (act === 'adopt' && typeT) { keys.forEach(k => adoptOpenType(p.drawing, k, typeT, now)); refresh(); rvAfterFx(); return; }
+      if (act === 'reject') { keys.forEach(k => rejectOpenType(p.drawing, k, now)); refresh(); rvAfterFx(); return; }
+      if (act === 'undo') { keys.forEach(k => undoOpenType(p.drawing, k)); refresh(); rvAfterFx(); return; }
+      return;
+    }
+    /* 壁の型の採用・取り消し（設計3）。act=adopt は型名の選択
+     * （typeT は型名。'__none' は「型なしのまま」）。壁の型に「却下」は無い。
+     * 帯の判断は、帯の未判断の壁にまとめて付ける（keys は壁の指紋の配列）。
+     * act=undo は帯の全部の壁の型の欄を取り消す。壁の型は控除を動かさないので
+     * refresh は要らない */
+    if (kind === 'walltype') {
+      if (act === 'adopt' && typeT) {
+        let R = p.drawing.review || {};
+        keys.forEach(k => { R = adoptWallType(R, k, typeT, p.drawing.legend, now); });
+        p.drawing.review = R; rvAfterFx(); return;
+      }
+      if (act === 'undo') {
+        let R = p.drawing.review || {};
+        keys.forEach(k => { R = withWallDecision(R, k, null); });
+        p.drawing.review = R; rvAfterFx(); return;
       }
       return;
     }
@@ -2869,13 +3361,19 @@ function stepRooms(ctx) {
     if (rvb) { const act = rvb.dataset.rvAct, kind = rvb.dataset.rvKind;
       if (act === 'expand') { const sig = rvb.dataset.rvSig; if (rvOpenSigs.has(sig)) rvOpenSigs.delete(sig); else rvOpenSigs.add(sig);
         const rvBox = body.querySelector('#dwgReview'); if (rvBox) rvBox.innerHTML = reviewBlock(p); return; }
-      const keys = rvb.dataset.rvKeys ? rvb.dataset.rvKeys.split(',').map(s => (kind === 'face' || kind === 'fin' ? s : +s)) : [kind === 'face' || kind === 'fin' ? rvb.dataset.rvKey : +rvb.dataset.rvKey];
+      const keys = rvb.dataset.rvKeys ? rvb.dataset.rvKeys.split(',').map(s => (kind === 'face' || kind === 'fin' || kind === 'opentype' || kind === 'walltype' ? s : +s)) : [kind === 'face' || kind === 'fin' || kind === 'opentype' || kind === 'walltype' ? rvb.dataset.rvKey : +rvb.dataset.rvKey];
       if (act === 'zoom') { const ctx = reviewCtx(p); if (!ctx) return;
         /* 開口の候補は中心に1.5mの余白、控除ランは両端の箱に0.6mの余白で飛ぶ */
         if (kind === 'open') { const o = (ctx.opens || []).find(q => q.idx === keys[0]);
           if (o && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([o.cx - 1.5, o.cy - 1.5, o.cx + 1.5, o.cy + 1.5]); } return; }
         if (kind === 'openrun') { const r = (ctx.openRuns || [])[keys[0]];
           if (r && r.a && r.b && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([Math.min(r.a[0], r.b[0]) - 0.6, Math.min(r.a[1], r.b[1]) - 0.6, Math.max(r.a[0], r.b[0]) + 0.6, Math.max(r.a[1], r.b[1]) + 0.6]); } return; }
+        /* 開口の型の行（設計3）：キーは 'cand:<idx>'・'run:<指紋>'。箱に0.6mの余白で飛ぶ */
+        if (kind === 'opentype') { const o = (ctx.opentype || []).find(q => q.key === keys[0]);
+          if (o && o.b && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); const pd = 0.6; view.zoomTo([o.b[0] - pd, o.b[1] - pd, o.b[2] + pd, o.b[3] + pd]); } return; }
+        /* 壁の型の行（設計3）：キーは 'band:<mm>'。帯の代表の壁の箱に0.6mの余白で飛ぶ */
+        if (kind === 'walltype') { const w = (ctx.wall || []).find(q => q.key === keys[0]);
+          if (w && w.b && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); const pd = 0.6; view.zoomTo([w.b[0] - pd, w.b[1] - pd, w.b[2] + pd, w.b[3] + pd]); } return; }
         const en = kind === 'fx' ? ctx.fixtures.find(q => q.k === keys[0]) : kind === 'furn' ? ctx.furn.find(q => q.j === keys[0]) : kind === 'fin' ? (ctx.fin || []).find(q => q.key === keys[0]) : ctx.faces.find(q => String(q.i) === String(keys[0]));
         if (en && en.b && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); const pd = 0.6; view.zoomTo([en.b[0] - pd, en.b[1] - pd, en.b[2] + pd, en.b[3] + pd]); } return; }
       if (act === 'name') { openRvFaceName(keys[0]); return; }
@@ -2903,6 +3401,11 @@ function stepRooms(ctx) {
     const lgb = e.target.closest('[data-legendlink]');
     if (lgb) { const r = ((p.drawing && p.drawing.legendLinks && p.drawing.legendLinks.rows) || [])[+lgb.dataset.legendlink];
       if (r && r.table && view) { const b = r.table; window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([b[0] - 0.3, b[1] - 0.3, b[2] + 0.3, b[3] + 0.3]); }
+      return; }
+    /* 読めなかった表の行：表の箱へ飛ぶ（legendTypeRowsHtml のボタン用。data-zoombox="x0,y0,x1,y1"） */
+    const zbb = e.target.closest('[data-zoombox]');
+    if (zbb) { const b = String(zbb.dataset.zoombox || '').split(',').map(Number);
+      if (b.length === 4 && b.every(Number.isFinite) && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([b[0] - 0.3, b[1] - 0.3, b[2] + 0.3, b[3] + 0.3]); }
       return; }
     const sreg = e.target.closest('[data-symreg]');
     if (sreg) { const s = symList(p.drawing).find(q => q.k === +sreg.dataset.symreg);

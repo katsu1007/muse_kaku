@@ -74,8 +74,11 @@ export function roomGeom(room, opt = DEFAULTS) {
   const runs = !room.openOff && Array.isArray(room.openRuns) && room.openRuns.length ? room.openRuns : null;
   const dh = Math.min(2, h - 0.05);
   /* 垂れ壁のある開口（r.hang＝天井からの下がり寸法）：全高は引かず、下がりぶんを壁として残す。
-   * 引くのは「高さ−下がり」だけ（垂れ壁の数量＝長さ×下がり。2026-11-28 村中さんの決定） */
-  const runA = runs ? runs.reduce((s, r) => s + Math.max(0, num(r.len)) * (r.ty === 'd' ? dh : Math.max(0, h - Math.min(Math.max(0, num(r.hang)), h))), 0) : 0;
+   * 引くのは「高さ−下がり」だけ（垂れ壁の数量＝長さ×下がり。2026-11-28 村中さんの決定）
+   * 窓の型の採用で付いた高さ（r.winH＝建具表の行から読んだ窓の高さ。設計3）：
+   * 扉の無い開口は幅×winH で引く。winH が天井高を超える時は天井高で頭打ち。
+   * winH は人が窓の型を採用した時だけ付く（判断が無い時は今までどおり全高で引く） */
+  const runA = runs ? runs.reduce((s, r) => s + Math.max(0, num(r.len)) * (r.ty === 'd' ? dh : (typeof r.winH === 'number' && r.winH > 0 ? Math.min(r.winH, h) : Math.max(0, h - Math.min(Math.max(0, num(r.hang)), h)))), 0) : 0;
   const runW = runs ? runs.reduce((s, r) => s + Math.max(0, num(r.len)), 0) : 0;
   /* 窓：寸法を入れた窓がある部屋は、その面積だけ引いて「窓（か所）」の数は使わない（前のKAKUと同じ。両方引くと引きすぎる） */
   const openings = (runs ? runA : doors * o.doorArea) + (winSized > 0 ? winSized : winCount * o.winArea);

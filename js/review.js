@@ -168,6 +168,15 @@ export function openFingerprint(x) {
   if (!x || !x.a || !x.b || x.a.length < 2 || x.b.length < 2 || typeof x.len !== 'number') return null;
   return [...x.a.map(v => Math.round(v * 1000)), ...x.b.map(v => Math.round(v * 1000)), x.ty || x.kind || '', Math.round(x.len * 1000)].join('|');
 }
+/* 壁の指紋：面の辺の両端（mmに丸め）。両端の順番はそろえる（同じ辺が2つの面に
+ * 出ても同じ指紋になる）。review.wall のキーは 'wall:' + この指紋。
+ * 設計3（js/legendtype.js の measureWalls）と同じ考え方 */
+export function wallFingerprint(a, b) {
+  if (!a || !b || a.length < 2 || b.length < 2) return null;
+  const am = a.map(v => Math.round(v * 1000)), bm = b.map(v => Math.round(v * 1000));
+  const key = (am[0] < bm[0] || (am[0] === bm[0] && am[1] <= bm[1])) ? [...am, ...bm] : [...bm, ...am];
+  return key.join('|');
+}
 
 /* 確信度の3段（設計2）。材料: { verdict: 'hit'|'near'|'unknown', score, secondScore,
  *   evidence: 証拠の配列（または件数） }。接戦ルール（0.90以上でも2位との差が0.05未満
@@ -306,6 +315,28 @@ export function carryOpenDecisions(oldReview, oldRuns, oldCands, newRuns, newCan
   return out;
 }
 
+/* 壁の読み直しの引き継ぎ（設計3・決め2=A を壁にも広げる）。
+ * oldReview.wall のキー 'wall:<指紋>' を、形の指紋（wallFingerprint）の
+ * 完全一致＋両側とも一意の時だけ移す。oldWalls / newWalls は指紋の配列
+ * （または {fp} の配列）。壁の判断は、読み直しで辺が1本でも増減すると
+ * 指紋が変わるため、移らないことがある（その時は質問に戻る）。
+ * 戻り値: { wall: {key: rec} } */
+export function carryWallDecisions(oldReview, oldWalls, newWalls) {
+  const out = { wall: {} };
+  if (!oldReview) return out;
+  const fpsOf = items => (items || []).map(x => typeof x === 'string' ? x : (x && x.fp) || null).filter(Boolean);
+  const count = arr => { const m = new Map(); arr.forEach(fp => m.set(fp, (m.get(fp) || 0) + 1)); return m; };
+  const oldCount = count(fpsOf(oldWalls)), newCount = count(fpsOf(newWalls));
+  Object.entries(sec(oldReview, 'wall')).forEach(([k, rec]) => {
+    if (!rec || !k.startsWith('wall:')) return;
+    const fp = k.slice(5);
+    if (!fp) return;
+    if ((oldCount.get(fp) || 0) !== 1 || (newCount.get(fp) || 0) !== 1) return;   // 複数候補は引き継がない
+    out.wall[k] = { ...rec };
+  });
+  return out;
+}
+
 /* ---------- 過去の判定（チェックパック）との照合 ---------- */
 
 /* 家具側の過去判定の照合キー：外形（mmに丸め）だけ。辞書のカテゴリは「判定そのもの」
@@ -427,18 +458,23 @@ function faceReason(f) {
  * { fixtures: [{ k, b, t, shown, countable, ...fixtureState の材料, decision }],
  *   furn:     [{ j, b, category, score, second, secondScore, sizeVeto, decision }],
  *   faces:    [{ i, supp, judge, why, area, name, decision, off, inRoom }],
- *   opens:    [{ idx, kind: 'window'|'door'|'gap'|'overlay', cx, cy, len, a, b, ev, why, decision, fp }],
- *   openRuns: [{ fi, ty, len, a, b, ev, src, decision, fp }],
+ *   opens:    [{ idx, kind: 'window'|'door'|'gap'|'overlay', cx, cy, len, a, b, ev, why, decision, fp, typeName, typeTag }],
+ *   openRuns: [{ fi, ty, len, a, b, ev, src, decision, fp, typeName, typeTag }],
+ *   opentype: [{ key: 'cand:<idx>'|'run:<指紋>', kind, len, b, state, typeName, typeTag, reason, counter, ask, decision }],
+ *   wall:     [{ key: 'band:<mm>', band, keys: ['wall:<指紋>', ...], b, state, typeName, typeTag, reason, counter, ask, decision }],
  *   fin:      [{ tagName, roomId, roomName, src: 'table', state: 'near', why, legendIdx, key, b, decision }],
  *   finUnmatched: [{ text, why, legendIdx, table }],
  *   fixNames: { type: 表示名 }, countableTypes: [明細に効く種類] }
  * 戻り値: { rows, remaining, done, tiers: { money, later, questions },
- *   counts: { fx, furn, face, fin, dropped, questions }, finUnmatched: [...] }
+ *   counts: { fx, furn, face, fin, wall, opentype, dropped, questions }, finUnmatched: [...] }
  *   rows: [{ type:'item', item } | { type:'group', ... }]（並び順どおり）
- *   item: { kind, key, state, title, reason, counter, b, area, sig, decision, money }
+ *   item: { kind, key, state, title, reason, counter, b, area, sig, decision, money, typeTag }
+ *   typeTag: 型の表示（型名の文字列／'none'＝型なし（赤文字で出す）／null＝型の対象外（切れ目など））。
+ *     open／openrun の行は、決まった型があれば題名にも型名を付ける。
  *   remaining: 未判断の件数（行数ではなく件数。束ねの中身も数える）
- *   done: 判断済みの一覧（取り消しのために出す）
+ *   done: 判断済みの一覧（取り消しのために出す。walltype の done は keys も持つ）
  *   counts.dropped: 補足区画（supp）で judge が 'unknown' のためキューから外した件数
+ *   counts.wall / counts.opentype: 壁・開口の型の質問の件数（設計3）
  *   counts.questions / tiers.questions: ask を持つ未判断の行の件数 */
 
 /* 開口の種類の表示名（review.js 内で決める。設計2の質問の選択肢と共用） */
@@ -513,32 +549,70 @@ export function buildReviewQueue(ctx) {
     });
   }
   /* 開口の候補（js/openings.js の candidates）。数量には触らない提案で、種類を
-   * 質問として聞く。state は 'check'（要確認）。「分からない」は答えずに残す */
+   * 質問として聞く。state は 'check'（要確認）。「分からない」は答えずに残す。
+   * 型だけ決まって種類が未決定の記録（d:'adopt' で t が無い物）は、種類の質問
+   * としてはまだ未判断（done には入れない）。型の行は opentype 側に出る */
   for (const o of (ctx && ctx.opens) || []) {
     const title = `開口の候補 ${OPEN_KIND_LABEL[o.kind] || '開口'} 幅 ${o.len}m`;
-    if (o.decision) { done.push({ kind: 'open', key: o.idx, state: 'check', decision: o.decision, title }); continue; }
+    const titleWithType = o.typeName ? `${title}（型：${o.typeName}）` : title;
+    if (o.decision && (o.decision.d !== 'adopt' || o.decision.t)) { done.push({ kind: 'open', key: o.idx, state: 'check', decision: o.decision, title: titleWithType }); continue; }
     items.push({
       kind: 'open', key: o.idx, state: 'check', b: openBox(o), money: true, countable: true,
       title,
       reason: o.why ? (o.ev ? `${o.why}（${o.ev}）` : o.why) : (o.ev || ''),
       counter: '',
       ask: openAsk(o.kind),
+      typeTag: o.typeTag !== undefined ? o.typeTag : null,
       sig: ['open', o.kind || '', o.ev || '', len10(o.len)].join('|'),
     });
   }
   /* 開口の控除ラン（今自動で壁面積から引いている確かな物）。承認待ちの提案として
    * キューに出し、誤りなら却下できるようにする。state は 'confirmed' で、判断が
-   * 無ければ従来どおり引いたまま（判断ゼロ不変） */
+   * 無ければ従来どおり引いたまま（判断ゼロ不変）。型が決まっている物は題名にも出す */
   for (const [ri, r] of ((ctx && ctx.openRuns) || []).entries()) {
     const title = `開口の控除 幅 ${r.len}m`;
-    if (r.decision) { done.push({ kind: 'openrun', key: ri, state: 'confirmed', decision: r.decision, title }); continue; }
+    const titleWithType = r.typeName ? `${title}（型：${r.typeName}）` : title;
+    if (r.decision) { done.push({ kind: 'openrun', key: ri, state: 'confirmed', decision: r.decision, title: titleWithType }); continue; }
     items.push({
       kind: 'openrun', key: ri, state: 'confirmed', b: openBox(r), money: true, countable: true,
       title,
       reason: (r.ev ? `根拠：${r.ev}。` : '') + '自動で壁面積から引いています。誤りなら却下してください',
       counter: '',
       ask: null,
+      typeTag: r.typeTag !== undefined ? r.typeTag : null,
       sig: ['openrun', r.ty || '', r.src || '', len10(r.len)].join('|'),
+    });
+  }
+  /* 開口の型の質問（設計3・js/legendtype.js）。種類の質問（open／openrun）とは
+   * 別の行で、型だけを聞く。同じ署名（種類・状態・型名）の物は束ねる（sig に
+   * キーは入れない。何百件の質問を並べないため）。型の採用で控除が動くことが
+   * ある（窓の高さ winH）ため money: true。判断済み（型を決めた物）は done に出す */
+  for (const o of (ctx && ctx.opentype) || []) {
+    const title = o.title || `開口の型 ${OPEN_KIND_LABEL[o.kind] || '開口'} 幅 ${o.len}m`;
+    if (o.decision) { done.push({ kind: 'opentype', key: o.key, state: o.state, decision: o.decision, title: o.typeName ? `${title}（型：${o.typeName}）` : title }); continue; }
+    items.push({
+      kind: 'opentype', key: o.key, state: o.state, b: o.b || null, money: true, countable: true,
+      title,
+      reason: o.reason || '',
+      counter: o.counter || '',
+      ask: o.ask || null,
+      typeTag: o.typeTag !== undefined ? o.typeTag : 'none',
+      sig: ['opentype', o.kind || '', o.state || '', o.typeName || ''].join('|'),
+    });
+  }
+  /* 壁の型の質問（設計3）。1つの帯が1行で、keys はその帯の壁の指紋（'wall:<指紋>'）。
+   * 壁の型は金額を動かさないので money: false。帯の全部の壁が判断済みの時は done に出す */
+  for (const w of (ctx && ctx.wall) || []) {
+    const title = w.title || `壁の型（測った距離 ${w.band}mm・${(w.keys || []).length}件）`;
+    if (w.decision) { done.push({ kind: 'walltype', key: w.key, keys: w.keys || [], state: w.state, decision: w.decision, title: w.typeName ? `${title}（型：${w.typeName}）` : title }); continue; }
+    items.push({
+      kind: 'walltype', key: w.key, keys: w.keys || [], state: w.state, b: w.b || null, money: false, countable: false,
+      title,
+      reason: w.reason || '',
+      counter: w.counter || '',
+      ask: w.ask || null,
+      typeTag: w.typeTag !== undefined ? w.typeTag : 'none',
+      sig: ['walltype', String(w.band), w.state || '', w.typeName || ''].join('|'),
     });
   }
   /* 仕上げタグの提案（設計4・js/finishtag.js の proposeTableTags 由来）。
@@ -573,30 +647,33 @@ export function buildReviewQueue(ctx) {
   const hasAsk = i => i.ask && i.ask.length > 0;
   const ordered = [...fxItems.filter(hasAsk), ...fxItems.filter(i => !hasAsk(i)), ...faceItems];
   const questions = ordered.filter(hasAsk).length;
-  /* 同じ署名の束ね（2件以上・隣り合った物だけ） */
+  /* 同じ署名の束ね（2件以上・隣り合った物だけ）。束ねの行は先頭の行の題名・根拠・
+   * 反対証拠・型の表示を引き継ぐ */
   const rows = [];
   for (const it of ordered) {
     const last = rows[rows.length - 1];
     if (last && last.type === 'group' && last.sig === it.sig) { last.items.push(it); continue; }
-    if (last && last.type === 'item' && last.item.sig === it.sig) { rows[rows.length - 1] = { type: 'group', sig: it.sig, kind: it.kind, state: it.state, title: it.title, reason: it.reason, counter: it.counter, items: [last.item, it] }; continue; }
+    if (last && last.type === 'item' && last.item.sig === it.sig) { rows[rows.length - 1] = { type: 'group', sig: it.sig, kind: it.kind, state: it.state, title: it.title, reason: it.reason, counter: it.counter, typeTag: it.typeTag !== undefined ? it.typeTag : null, items: [last.item, it] }; continue; }
     rows.push({ type: 'item', item: it });
   }
   return {
     rows,
     remaining: ordered.length,
     done,
-    /* 金額への効き方での内訳（未判断の件数）：money は器具・家具側の候補・開口
-     * （採用・却下が明細の数を動かす）。仕上げタグの提案は金額に効かないので
-     * money には数えない。later は区画（部屋にしない限り
+    /* 金額への効き方での内訳（未判断の件数）：money は金額に効く物（器具・家具側の
+     * 候補・開口の候補・開口の控除ラン・開口の型）。仕上げタグの提案と壁の型は
+     * 金額に効かないので money には数えない。later は区画（部屋にしない限り
      * 見積は動かないので後回しにできる）、questions は ask を持つ未判断の行
      * （質問として先に並ぶ物）。並びは元々お金の効く順なので、これは表示の
      * グループ分けと件数の併記にだけ使う */
-    tiers: { money: fxItems.filter(i => i.kind !== 'fin').length, later: faceItems.length, questions },
+    tiers: { money: fxItems.filter(i => i.money).length, later: faceItems.length, questions },
     counts: {
       fx: fxItems.filter(i => i.kind === 'fx').length,
       furn: fxItems.filter(i => i.kind === 'furn').length,
       face: faceItems.length,
       fin: fxItems.filter(i => i.kind === 'fin').length,
+      wall: fxItems.filter(i => i.kind === 'walltype').length,
+      opentype: fxItems.filter(i => i.kind === 'opentype').length,
       dropped,
       questions,
     },

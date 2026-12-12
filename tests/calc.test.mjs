@@ -188,6 +188,15 @@ test('図面で見つけたドア・開口を壁から引く（前のKAKUと同�
   assert.equal(roomGeom({ w: 2, d: 2, h: 1.9, openRuns: [{ ty: 'd', len: 1 }] }).wall, Math.round((8 * 1.9 - 1.85) * 1000) / 1000);
   // 「引かない」にした部屋は、手で入れたドアの数に戻る
   assert.equal(roomGeom({ ...r, openOff: true }).wall, 33.6 - 1.6);
+  // 窓の型の採用で付いた winH（建具表の行から読んだ窓の高さ）は、幅×H で引く（設計3）
+  // 1.2m幅の窓、H=1.5m：14×2.4 − 0.8×2.0 − 1.2×1.5 = 30.2
+  assert.equal(roomGeom({ ...r, openRuns: [{ ty: 'd', len: 0.8 }, { ty: 'g', len: 1.2, winH: 1.5 }] }).wall, 33.6 - 1.6 - 1.8);
+  // winH が天井高を超える時は天井高で頭打ち（H=3.0 → 2.4 で引く）
+  assert.equal(roomGeom({ ...r, openRuns: [{ ty: 'd', len: 0.8 }, { ty: 'g', len: 1.2, winH: 3 }] }).wall, 33.6 - 1.6 - 2.88);
+  // winH はドアのランには効かない（ドアは今までどおり幅×2.0m）
+  assert.equal(roomGeom({ ...r, openRuns: [{ ty: 'd', len: 0.8, winH: 1.5 }, { ty: 'g', len: 1.2 }] }).wall, 33.6 - 1.6 - 2.88);
+  // winH が無い 'g' のランは今までどおり全高で引く
+  assert.equal(roomGeom({ ...r, openRuns: [{ ty: 'd', len: 0.8 }, { ty: 'g', len: 1.2, winH: 0 }] }).wall, 33.6 - 1.6 - 2.88);
 });
 
 test('土間のカッター・はつり（概算くんと同じ計算、手計算）', async () => {
