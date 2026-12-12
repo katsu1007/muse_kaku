@@ -32,7 +32,7 @@ import { sheetFixtureCounts } from './sheets.js';
 import { analyzeHangWalls } from './hangwall.js';
 import { detectOpenings } from './openings.js';
 import { countElectrical, ELEC_KIND_LABEL } from './eleccount.js';
-import { buildReviewQueue, fixtureState, typeCandidates, carryFixtureDecisions, fxFingerprint, furnFingerprint, withFxDecision, withFurnDecision, withFaceDecision, fxDecision, furnDecision, faceDecision, rejectedFxKeys, CATEGORY_TYPE, matchPastVerdicts, pastFurnKey, symPreviewLabel } from './review.js';
+import { buildReviewQueue, fixtureState, typeCandidates, carryFixtureDecisions, carryOpenDecisions, fxFingerprint, furnFingerprint, openFingerprint, rejectedOpenFingerprints, withFxDecision, withFurnDecision, withFaceDecision, withOpenDecision, openDecision, fxDecision, furnDecision, faceDecision, rejectedFxKeys, CATEGORY_TYPE, matchPastVerdicts, pastFurnKey, symPreviewLabel } from './review.js';
 import { PAST_VERDICTS } from './pastverdicts.js';
 import { USES, DEF_LM, needCount, pitchFor, luxOf, wirePlan, cableQty, pip, polyD } from './lighting.js';
 /* iPhone・iPad では、選べるファイルの種類を絞ると .jww・.jwc・.dxf が灰色になって選べない（iPhone がこの拡張子を知らないため）。
@@ -803,16 +803,6 @@ function hangCheckRowsHtml(d) {
   if (!hz || !hz.unresolved || !hz.unresolved.length) return '';
   return hz.unresolved.map((w, k) => `<button class="btn sm" data-hangcheck="${k}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>垂れ壁</span><b style="color:var(--bad)">場所が決められませんでした</b><span class="muted" style="flex:1">「${esc(w.text)}」${esc(w.reason)}</span></button>`).join('');
 }
-/* 確認リストの図面の行：開口の候補（js/openings.js が証拠不足で引かずに残した物。
- * タップで場所へ飛ぶだけ。v2 の区画に差し替えている間は、面の番号が合わないので出さない） */
-const OPEN_KIND = { window: '窓', door: 'ドア', gap: '開口', overlay: '開口' };
-function openCandRowsHtml(d) {
-  if (!d || d.reader === 'v2') return '';
-  const cs = d.openCand || [];
-  if (!cs.length) return '';
-  return cs.map((c, k) => `<button class="btn sm" data-opencand="${k}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>開口の候補</span><b style="color:var(--bad)">${esc(OPEN_KIND[c.kind] || '開口')}？ 幅 ${c.len}m</b><span class="muted" style="flex:1">${esc(c.why || '')}。壁の面積からは引いていません</span></button>`).join('');
-}
-
 /* 確認リストの図面の行：凡例の紐付け（js/legendlink.js）がレイヤーと対応付けられ
  * なかった行。表の場所が分かる行はボタン（タップで表へ飛ぶ）、分からない行は表示だけ。
  * 対応が付いた行は出さない。仕上げの自動割り当てはしない（要確認止まり）。
@@ -928,6 +918,110 @@ function groupDiagInfoLine(d) {
 /* 家具側の候補として出す辞書カテゴリ（器具の種類に移せる物だけ） */
 const FURN_CAND_CATS = new Set(Object.keys(CATEGORY_TYPE));
 
+/* 開口の控除ラン（drawing.open は面番号→ランの一覧）を、面番号の昇順→配列順の
+ * 決定的な1列にする。キューの行の key（ri）と候補の引き継ぎの添字は、この並びでの
+ * 添字。ランの判断のキーは指紋形 'run:<指紋>' で、位置（ri）では引かない（候補の
+ * 採用でランが足されると ri がずれるため。sw.102 の位置ずれバグの直し） */
+const openRunsOf = d => {
+  const out = [];
+  Object.keys((d && d.open) || {}).map(Number).sort((a, b) => a - b)
+    .forEach(fi => ((d.open[fi]) || []).forEach(r => { if (r) out.push({ fi, ...r }); }));
+  return out;
+};
+
+/* 実効の開口：drawing.open のコピーから、review.open で却下されたランを除いた物。
+ * 判断が無い時（却下が0件）は drawing.open そのものを返す（判断ゼロ不変：中身も
+ * 同じ物も従来と同一）。却下の照合は指紋だけ（位置キー 'run:<ri>' では照合しない：
+ * 候補の採用でランが足されると ri がずれるため） */
+function effectiveOpen(d) {
+  const open = d && d.open; if (!open) return open || null;
+  const rej = rejectedOpenFingerprints(d.review);
+  if (!rej.size) return open;
+  const runs = openRunsOf(d);
+  const drop = new Set();
+  runs.forEach((r, ri) => { if (rej.has(openFingerprint(r))) drop.add(ri); });
+  if (!drop.size) return open;
+  const out = {};
+  runs.forEach((r, ri) => {
+    if (drop.has(ri)) return;
+    const { fi, ...run } = r;
+    (out[fi] = out[fi] || []).push(run);
+  });
+  return out;
+}
+
+/* 区間 [a,b] が乗る面の辺を探す（js/openings.js の faceEdgesFor と同じ考え方：
+ * 辺と平行・辺からのずれ 0.06m 以内・辺の長さが区間の半分以上・重なりが区間の
+ * 8割以上）。面の外向き法線つきで返す（控除ランには法線が要る） */
+function openFaceEdgesFor(faces, a, b) {
+  if (!a || !b || a.length < 2 || b.length < 2) return [];
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!(L > 0)) return [];
+  const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+  const proj = (o, p) => { const t = (p[0] - o.a[0]) * o.ux + (p[1] - o.a[1]) * o.uy; return { t, d: Math.hypot(o.a[0] + o.ux * t - p[0], o.a[1] + o.uy * t - p[1]) }; };
+  const out = [];
+  for (const f of (faces || [])) {
+    if (!f || !f.poly || f.poly.length < 3) continue;
+    let ar = 0;
+    for (let k = 0; k < f.poly.length; k++) { const A = f.poly[k], B = f.poly[(k + 1) % f.poly.length]; ar += A[0] * B[1] - B[0] * A[1]; }
+    for (let k = 0; k < f.poly.length; k++) {
+      const A = f.poly[k], B = f.poly[(k + 1) % f.poly.length];
+      const el = Math.hypot(B[0] - A[0], B[1] - A[1]); if (el < L * 0.5) continue;
+      const eu = [(B[0] - A[0]) / el, (B[1] - A[1]) / el];
+      if (Math.abs(eu[0] * ux + eu[1] * uy) < 0.995) continue;
+      const pa = proj({ a: A, ux: eu[0], uy: eu[1] }, a), pb = proj({ a: A, ux: eu[0], uy: eu[1] }, b);
+      if (Math.max(pa.d, pb.d) > 0.06) continue;
+      const ov = Math.max(0, Math.min(el, Math.max(pa.t, pb.t)) - Math.max(0, Math.min(pa.t, pb.t)));
+      if (ov < L * 0.8) continue;
+      const n = ar > 0 ? [eu[1], -eu[0]] : [-eu[1], eu[0]];
+      out.push({ fi: f.i, n });
+      break;
+    }
+  }
+  return out;
+}
+
+/* 採用する開口の種類：ボタンで選んだ種類があればそれ、無ければ候補自身が持つ
+ * 検出した種類。'overlay'（種類が決まっていない重ね開口）は ask（js/review.js の
+ * openAsk）と同じく 'gap'（切れ目）に倒す。live の採用と読み直しの引き継ぎの
+ * 両方で同じ種類にするため（種類が違うと、採用直後と読み直し後で控除が変わる） */
+function openAdoptType(typeT, c) {
+  if (typeT) return typeT;
+  if (!c) return undefined;
+  return c.kind === 'overlay' ? 'gap' : c.kind;
+}
+
+/* 採用した開口の候補の区間を、面の辺に乗る控除ランとして drawing.open へ足す。
+ * 面が見つからなければ何も足さない（判断だけ残る）。足した面の番号を返す。
+ * ランには法線 n を付ける（roomOpenRuns が n を使うため）。内壁の区間は両側の面に
+ * 足す（openScan のランと同じ扱い：両側の部屋がそれぞれ壁の面積から引く） */
+function addAdoptedOpenRun(d, c, typeT) {
+  if (!d || !c || !c.a || !c.b || !(c.len > 0)) return [];
+  const edges = openFaceEdgesFor((d.plan && d.plan.faces) || [], c.a, c.b);
+  if (!edges.length) return [];
+  const ty = typeT === 'door' ? 'd' : 'g';
+  const fis = [];
+  d.open = d.open || {};
+  edges.forEach(({ fi, n }) => { (d.open[fi] = d.open[fi] || []).push({ ty, len: c.len, a: c.a, b: c.b, n, src: 'review', ev: 'adopted' }); fis.push(fi); });
+  return fis;
+}
+
+/* 採用で足したラン（src:'review'・候補と同じ区間・同じ幅）を drawing.open から
+ * 消す。元の読み取りのランには触らない。消した面の番号を返す */
+function removeAdoptedOpenRun(d, c) {
+  if (!d || !d.open || !c || !c.a || !c.b) return [];
+  const same = r => r && r.src === 'review' && r.a && r.b
+    && Math.round(r.a[0] * 1000) === Math.round(c.a[0] * 1000) && Math.round(r.a[1] * 1000) === Math.round(c.a[1] * 1000)
+    && Math.round(r.b[0] * 1000) === Math.round(c.b[0] * 1000) && Math.round(r.b[1] * 1000) === Math.round(c.b[1] * 1000)
+    && Math.round((r.len || 0) * 1000) === Math.round((c.len || 0) * 1000);
+  const fis = [];
+  Object.keys(d.open).forEach(fi => {
+    const kept = (d.open[fi] || []).filter(r => !same(r));
+    if (kept.length !== (d.open[fi] || []).length) fis.push(+fi);
+    if (kept.length) d.open[fi] = kept; else delete d.open[fi];
+  });
+  return fis;
+}
+
 function reviewCtx(p) {
   const d = p.drawing; if (!d || !d.plan) return null;
   const S = symList(d), TF = typeFixMap(d), R = d.review || {};
@@ -960,7 +1054,21 @@ function reviewCtx(p) {
       name: f.name || (supp ? '' : (zoneNameOf.get(f.i) || '')), b,
       decision: faceDecision(R, f.i), off: !!((d.faceOff || {})[f.i]), inRoom: roomFaces.has(f.i) };
   });
-  return { fixtures, furn, faces, fixNames: FIX_NAMES, countableTypes: Object.keys(FIX_ITEMS) };
+  /* 開口の候補（js/openings.js の candidates）。v2 の区画に差し替えている間は、
+   * 面の番号が合わないので出さない（旧 openCandRowsHtml と同じ条件） */
+  const opens = (d.reader === 'v2' ? [] : (d.openCand || [])).map((c, idx) => ({
+    idx, kind: c.kind, cx: c.cx, cy: c.cy, len: c.len, a: c.a, b: c.b, ev: c.ev, why: c.why,
+    decision: openDecision(R, 'cand:' + idx), fp: openFingerprint(c) }));
+  /* 開口の控除ラン（生の drawing.open の全ラン。却下された物も含む：却下された物が
+   * 判断済みに出るため）。判断のキーは指紋形 'run:<指紋>'（位置 ri では引かない：
+   * 候補の採用でランが足されると ri がずれるため。sw.102 の位置ずれバグの直し） */
+  const openRuns = openRunsOf(d).map((r, ri) => {
+    const fp = openFingerprint(r);
+    return {
+      fi: r.fi, ty: r.ty, len: r.len, a: r.a, b: r.b, ev: r.ev, src: r.src,
+      decision: fp ? openDecision(R, 'run:' + fp) : null, fp };
+  });
+  return { fixtures, furn, faces, opens, openRuns, fixNames: FIX_NAMES, countableTypes: Object.keys(FIX_ITEMS) };
 }
 
 const rvqCache = new WeakMap();
@@ -969,11 +1077,15 @@ function reviewQueueOf(p) {
   const roomsSig = (p.rooms || []).map(r => (r.faces || []).join(',')).join(';');
   const zsig = (d.zones || []).map(z => `${z.id || ''}|${z.name || ''}|${(z.faces || []).length}`).join(';');
   const offSig = Object.keys(d.faceOff || {}).join(',');
+  /* 開口の状態もキーの材料にする（判断で drawing.open にランが足されたり消えたり
+   * した時に、キューを作り直すため。面ごとのランの件数と幅の合計） */
+  const openSig = Object.keys(d.open || {}).sort((a, b) => a - b).map(fi => `${fi}:${(d.open[fi] || []).length}:${(d.open[fi] || []).reduce((s, r) => s + Math.round((r && r.len || 0) * 1000), 0)}`).join(';');
+  const candSig = (d.openCand || []).length;
   const c = rvqCache.get(d);
-  if (c && c.review === d.review && c.roomsSig === roomsSig && c.zsig === zsig && c.offSig === offSig && c.faces === d.plan.faces && c.poly === d.polyFaces && c.fx === d.fixtures) return c.q;
+  if (c && c.review === d.review && c.roomsSig === roomsSig && c.zsig === zsig && c.offSig === offSig && c.openSig === openSig && c.candSig === candSig && c.faces === d.plan.faces && c.poly === d.polyFaces && c.fx === d.fixtures) return c.q;
   const ctx = reviewCtx(p); if (!ctx) return null;
   const q = buildReviewQueue(ctx);
-  rvqCache.set(d, { review: d.review, roomsSig, zsig, offSig, faces: d.plan.faces, poly: d.polyFaces, fx: d.fixtures, q });
+  rvqCache.set(d, { review: d.review, roomsSig, zsig, offSig, openSig, candSig, faces: d.plan.faces, poly: d.polyFaces, fx: d.fixtures, q });
   return q;
 }
 
@@ -1127,45 +1239,65 @@ function reviewBlock(p) {
   const sc = scaleCheck(d);
   const scalePending = sc.state === 'unverified' || sc.state === 'mismatch';
   const remaining = q.remaining + (scalePending ? 1 : 0);
-  const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), openRows = openCandRowsHtml(d), elecRows = elecRowsHtml(d), legendRows = legendRowsHtml(d), coverageRows = coverageRowsHtml(d), groupDiagRows = groupDiagRowsHtml(d);
-  if (!remaining && !q.done.length && !scaleRow && !hangRows && !openRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows) return '';
+  const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), elecRows = elecRowsHtml(d), legendRows = legendRowsHtml(d), coverageRows = coverageRowsHtml(d), groupDiagRows = groupDiagRowsHtml(d);
+  if (!remaining && !q.done.length && !(q.counts && q.counts.dropped) && !scaleRow && !hangRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows) return '';
   const pill = st => st === 'check' ? '<span class="pill" style="border:1px solid var(--bad);color:var(--bad)">要確認</span>'
     : st === 'near' ? '<span class="pill warn">類似</span>' : '<span class="pill info">確定</span>';
+  /* 開口には種類を変える画面（type ピッカー）は使わない。候補の ask のボタンが
+   * 種類そのもののため（開口の候補）と、控除ランに種類の選択肢が無いため（開口の控除） */
   const acts = it => it.kind === 'face'
     ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="face" data-rv-key="${it.key}">部屋にする</button><button class="btn sm" data-rv-act="name" data-rv-kind="face" data-rv-key="${it.key}">名前を付ける</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="face" data-rv-key="${it.key}">区画ではない</button>`
+    : it.kind === 'openrun'
+      ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="openrun" data-rv-key="${it.key}">採用</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="openrun" data-rv-key="${it.key}">却下</button>`
     : it.ask
-      ? `${it.ask.map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${it.kind}" data-rv-key="${it.key}" data-rv-t="${tv}">${label}</button>`).join('')}<button class="btn sm" data-rv-act="type" data-rv-kind="${it.kind}" data-rv-key="${it.key}">ほかの種類</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${it.kind}" data-rv-key="${it.key}">却下</button>`
+      ? `${it.ask.map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${it.kind}" data-rv-key="${it.key}" data-rv-t="${tv}">${label}</button>`).join('')}${it.kind === 'open' ? '' : `<button class="btn sm" data-rv-act="type" data-rv-kind="${it.kind}" data-rv-key="${it.key}">ほかの種類</button>`}<button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${it.kind}" data-rv-key="${it.key}">却下</button>`
       : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${it.kind}" data-rv-key="${it.key}">採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${it.kind}" data-rv-key="${it.key}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${it.kind}" data-rv-key="${it.key}">却下</button>`;
-  const rowHtml = it => `<div class="row" style="gap:6px;align-items:flex-start;margin-top:6px">
-      <button class="btn sm" data-rv-act="zoom" data-rv-kind="${it.kind}" data-rv-key="${it.key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${pill(it.state)}<span style="flex:1"><b>${esc(it.title)}</b><br><span class="muted">${esc(it.reason)}</span>${it.counter ? `<br><span style="color:var(--warn)">${esc(it.counter)}</span>` : ''}</span></button>
+  const qMark = qmark => qmark ? '<span class="pill" style="border:1px solid var(--warn);color:var(--warn)">？</span>' : '';
+  const rowHtml = (it, qmark) => `<div class="row" style="gap:6px;align-items:flex-start;margin-top:6px">
+      <button class="btn sm" data-rv-act="zoom" data-rv-kind="${it.kind}" data-rv-key="${it.key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${qMark(qmark)}${pill(it.state)}<span style="flex:1"><b>${esc(it.title)}</b><br><span class="muted">${esc(it.reason)}</span>${it.counter ? `<br><span style="color:var(--warn)">${esc(it.counter)}</span>` : ''}</span></button>
       <span class="row" style="gap:4px;flex:none">${acts(it)}</span></div>`;
-  const rowStr = rw => {
-    if (rw.type === 'item') return rowHtml(rw.item);
+  const rowStr = (rw, qmark) => {
+    if (rw.type === 'item') return rowHtml(rw.item, qmark);
     const keys = rw.items.map(i => i.key).join(',');
     const open = rvOpenSigs.has(rw.sig);
     const warnCls = rw.items.some(i => typeof i.counter === 'string' && i.counter) && rw.items[0] && rw.counter && /接戦/.test(rw.counter) ? ' style="border:1px solid var(--warn);border-radius:8px;padding:6px"' : '';
     return `<div${warnCls}><div class="row" style="gap:6px;align-items:flex-start;margin-top:6px">
-      <button class="btn sm" data-rv-act="zoom" data-rv-kind="${rw.kind}" data-rv-key="${rw.items[0].key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${pill(rw.state)}<span style="flex:1"><b>${esc(rw.title)} ほか（${rw.items.length}件）</b><br><span class="muted">${esc(rw.reason)}</span>${rw.counter ? `<br><span style="color:var(--warn)">${esc(rw.counter)}</span>` : ''}</span></button>
+      <button class="btn sm" data-rv-act="zoom" data-rv-kind="${rw.kind}" data-rv-key="${rw.items[0].key}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left">${qMark(qmark)}${pill(rw.state)}<span style="flex:1"><b>${esc(rw.title)} ほか（${rw.items.length}件）</b><br><span class="muted">${esc(rw.reason)}</span>${rw.counter ? `<br><span style="color:var(--warn)">${esc(rw.counter)}</span>` : ''}</span></button>
       <span class="row" style="gap:4px;flex:none"><button class="btn sm" data-rv-act="expand" data-rv-sig="${esc(rw.sig)}">${open ? '閉じる' : '1件ずつ見る'}</button>${rw.kind === 'face'
         ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="face" data-rv-keys="${keys}">まとめて部屋にする</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="face" data-rv-keys="${keys}">まとめて却下</button>`
         : rw.items[0] && rw.items[0].ask
           ? `${rw.items[0].ask.map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}" data-rv-t="${tv}">まとめて${label}</button>`).join('')}<button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`
-          : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`}</span></div>
-      ${open ? rw.items.map(rowHtml).join('') : ''}</div>`;
+          : rw.kind === 'openrun'
+            ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="openrun" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="openrun" data-rv-keys="${keys}">まとめて却下</button>`
+            : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`}</span></div>
+      ${open ? rw.items.map(it => rowHtml(it, qmark)).join('') : ''}</div>`;
   };
-  /* 金額に直結する物（器具・家具側の候補）を先に、区画（部屋にしない限り見積が
-   * 動かない物）を後ろに分けて出す。並びそのものはキュー側で元々この順なので、
-   * ここでは見出しと境目を付けるだけ（判定は変えない） */
+  /* 行の振り分け（重複して出さない）：ask を持つ行は「質問」だけ、金額に直結する
+   * 行（器具・家具側の候補・開口の候補）は「承認待ちの提案」だけ、開口の控除ランは
+   * 従来の「金額に直結する確認」だけ、区画は「区画の確認」だけに出す。並びそのものは
+   * キュー側で元々この順なので、ここでは見出しと境目を付けるだけ（判定は変えない） */
   const kindOf = rw => rw.type === 'group' ? rw.kind : rw.item.kind;
-  const moneyRows = q.rows.filter(rw => kindOf(rw) !== 'face');
+  const hasAsk = rw => rw.type === 'group' ? !!(rw.items[0] && rw.items[0].ask) : !!(rw.item.ask);
+  const rowCount = rw => rw.type === 'group' ? rw.items.length : 1;
+  const questionRows = q.rows.filter(hasAsk);
+  const pendingRows = q.rows.filter(rw => !hasAsk(rw) && (kindOf(rw) === 'fx' || kindOf(rw) === 'furn' || kindOf(rw) === 'open'));
+  const moneyRows = q.rows.filter(rw => !hasAsk(rw) && kindOf(rw) === 'openrun');
   const faceRows = q.rows.filter(rw => kindOf(rw) === 'face');
-  const moneyHtml = moneyRows.length ? `<div class="small" style="margin-top:10px"><b>金額に直結する確認</b> <span class="muted">採用・却下で見積の数が動きます</span></div>${moneyRows.map(rowStr).join('')}` : '';
-  const faceHtml = faceRows.length ? `<div class="small" style="margin-top:10px"><b>区画の確認</b> <span class="muted">部屋にしない限り見積は動きません。後回しにできます</span></div>${faceRows.map(rowStr).join('')}` : '';
+  /* 承認待ちの件数：未判断の器具・家具側の候補・開口の候補の件数（質問の行も含む。
+   * 開口の控除ランは数えない：控除ランは今も壁面積から引いているため） */
+  const pendingN = q.rows.reduce((s, rw) => { const k = kindOf(rw); return (k === 'fx' || k === 'furn' || k === 'open') ? s + rowCount(rw) : s; }, 0);
+  const questionHtml = questionRows.length ? `<div class="small" style="margin-top:10px"><b>質問</b> <span class="muted">種類を決めると見積の数に反映されます。分からなければ答えずに残してください</span></div>${questionRows.map(rw => rowStr(rw, true)).join('')}` : '';
+  const pendingHtml = pendingRows.length ? `<div class="small" style="margin-top:10px"><b>承認待ちの提案</b> <span class="muted">まだ金額に含めていません</span></div>${pendingRows.map(rw => rowStr(rw)).join('')}` : '';
+  const pendingLine = pendingN > 0 ? `<div class="small" style="margin-top:6px">承認待ち ${pendingN}件（金額に含めていません）</div>` : '';
+  const moneyHtml = moneyRows.length ? `<div class="small" style="margin-top:10px"><b>金額に直結する確認</b> <span class="muted">採用・却下で見積の数が動きます</span></div>${moneyRows.map(rw => rowStr(rw)).join('')}` : '';
+  const faceHtml = faceRows.length ? `<div class="small" style="margin-top:10px"><b>区画の確認</b> <span class="muted">部屋にしない限り見積は動きません。後回しにできます</span></div>${faceRows.map(rw => rowStr(rw)).join('')}` : '';
+  /* 提案にも質問にも出さなかった物は件数だけ出す（内訳は出さない） */
+  const droppedHtml = (q.counts && q.counts.dropped > 0) ? `<div class="small muted" style="margin-top:6px">出さなかった物 ${q.counts.dropped}件</div>` : '';
   const moneyN = (q.tiers ? q.tiers.money : 0) + (scalePending ? 1 : 0);
   const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span>${dn.decision.auto ? `<span class="pill info">${dn.decision.auto === 'template' ? '型の伝播で自動' : '過去の判定で自動'}</span>` : ''}<span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" data-rv-key="${dn.key}">取り消す</button></div>`).join('')}</div>` : '';
   return `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">確認</b>
     ${remaining ? `<span class="pill warn">残り ${remaining} 件</span>${moneyN > 0 && moneyN < remaining ? `<span class="pill">金額に直結 ${moneyN} 件</span>` : ''}<span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
-    ${scaleRow}${hangRows}${openRows}${elecRows}${legendRows}${coverageRows}${groupDiagRows}${moneyHtml}${faceHtml}${doneHtml}</div>`;
+    ${scaleRow}${hangRows}${elecRows}${legendRows}${coverageRows}${groupDiagRows}${questionHtml}${pendingHtml}${pendingLine}${moneyHtml}${faceHtml}${droppedHtml}${doneHtml}</div>`;
 }
 
 function dimSummary(d) {
@@ -1555,7 +1687,7 @@ function stepRooms(ctx) {
     const k = userCoef(p.drawing);
     return k ? scaleGeomBy(out, k) : out; };
   const setGeo = (r) => { const g = geoOf(r.faces); r.area = r.noHoles && g.holes ? Math.round((g.area - g.holes.area) * 100) / 100 : g.area; r.perim = g.perim; if (g.holes) r.holes = g.holes; else delete r.holes; };
-  const regeo = (r) => { const plan = p.drawing.plan; setGeo(r); if (p.drawing.open) r.openRuns = roomOpenRuns(r.faces, plan, p.drawing.open); };
+  const regeo = (r) => { const plan = p.drawing.plan; setGeo(r); if (p.drawing.open) r.openRuns = roomOpenRuns(r.faces, plan, effectiveOpen(p.drawing)); };
   /* ある区画の隣の区画（接している長さがいちばん長い物）。辺の両側 20cm の点を調べる */
   /* ほかの区画を2つ以上中に含む区画（図枠の内側・建物の外まわり）。まとめ先にしない */
   const wrapsF = (f, F) => { if (!f.poly || f.poly.length < 3) return false; let k = 0; for (const o of F) { if (o !== f && o.area < f.area && pip(o.cx, o.cy, f.poly) && ++k >= 2) return true; } return false; };
@@ -1972,13 +2104,13 @@ function stepRooms(ctx) {
       const r2n = (p.drawing.reader === 'v2' && p.drawing.analysis && p.drawing.analysis.names) || {};
       const names = [...new Set(F.map(f => f.name || r2n[f.i] || r2n[String(f.i)]).filter(Boolean))];
       const chs = F.map(f => +f.ch || 0).filter(v => v > 0);
-      const runs = p.drawing.open ? roomOpenRuns(g, plan, p.drawing.open) : [];
+      const runs = p.drawing.open ? roomOpenRuns(g, plan, effectiveOpen(p.drawing)) : [];
       p.rooms.push({ id: uid('r'), name: zn || names.join('・') || `区画 ${F.map(f => f.no).join('・')}`, shape: 'free', area: geo.area, perim: geo.perim,
         h: chs.length ? Math.max(...chs) : (defCH || ''), qty: 1, doors: 0, winCount: 0, windows: [], faces: g, src: 'plan', color: nextColor(), openRuns: runs, ...(geo.holes ? { holes: geo.holes, ...(holesOn ? {} : { noHoles: true }) } : {}) });
       if (geo.holes && !holesOn) p.rooms[p.rooms.length - 1].area = Math.round((geo.area - geo.holes.area) * 100) / 100;
     });
     /* 区画を外した部屋の開口も決め直す */
-    if (p.drawing.open) p.rooms.forEach(r => { if (r.src === 'plan' && r.faces) r.openRuns = roomOpenRuns(r.faces, plan, p.drawing.open); });
+    if (p.drawing.open) p.rooms.forEach(r => { if (r.src === 'plan' && r.faces) r.openRuns = roomOpenRuns(r.faces, plan, effectiveOpen(p.drawing)); });
     const n = groups.length;
     const made = p.rooms.slice(-n);
     const od = made.reduce((s, r) => s + (r.openRuns || []).filter(x => x.ty === 'd').length, 0), og = made.reduce((s, r) => s + (r.openRuns || []).filter(x => x.ty !== 'd').length, 0);
@@ -2192,6 +2324,9 @@ function stepRooms(ctx) {
         const prevFx = prevReview ? (p.drawing.fixtures || []) : null;
         let prevFurnV = [];
         if (prevReview) { try { prevFurnV = symList(p.drawing).filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category)).map(s => ({ j: s.k - 10000, b: s.b, category: s.category })); } catch (e2) { prevFurnV = []; } }
+        /* 開口の引き継ぎの材料（古い控除ランと候補。指紋の完全一致で移す） */
+        let prevOpenRuns = [], prevOpenCands = [];
+        if (prevReview) { try { prevOpenRuns = openRunsOf(p.drawing); prevOpenCands = (p.drawing.openCand || []).slice(); } catch (e2) { prevOpenRuns = []; prevOpenCands = []; } }
         p.drawing = { fileName: (cad ? [cad] : files).map(f => f.name).join('、'), at: Date.now(), plan: res.plan, fixtures: cad ? res.fixtures : null, open: cad ? res.open : null, doors: cad ? (res.doorList || []) : [], doorPairs: cad ? (res.doorPairs || []) : [], fixG: cad ? res.fixG : '', fixGd: cad ? res.fixGd : '', dims, dimCheck, unitEst };
         if (prevScaleUser !== null) p.drawing.scaleUser = prevScaleUser;
         /* 開口の検出（第2段・js/openings.js）：openScan が拾えない「壁の線の上に重ねて描いた開口」を
@@ -2331,9 +2466,17 @@ function stepRooms(ctx) {
         if (cad && prevReview) { try {
           const newFurnV = symList(p.drawing).filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category)).map(s => ({ j: s.k - 10000, b: s.b, category: s.category }));
           const carried = carryFixtureDecisions(prevReview, prevFx || [], prevFurnV, allFixtures, newFurnV);
-          const R = { fx: carried.fx, furn: carried.furn, faces: {}, zones: {} };
+          const R = { fx: carried.fx, furn: carried.furn, faces: {}, zones: {}, open: {} };
           carried.adoptFurn.forEach(af => { const c = (p.drawing.furn || [])[af.j]; if (!c) return;
             if (!allFixtures.some(x => x && x.src === 'review' && x.fromFurn === af.j)) { allFixtures.push({ b: af.b, t: af.t, src: 'review', fromFurn: af.j, edited: true }); p.drawing.fixtures = allFixtures; } });
+          /* 開口の引き継ぎ（決め2=A を開口にも広げる）：形の指紋の完全一致＋両側とも
+           * 一意の時だけ移す。仕上げタグ・壁の判断は、行が無いので引き継がない。
+           * 採用で移った候補は、器具の adoptFurn と同じく、控除ランも足し直す
+           * （判断だけ移してランが無いと、採用したはずの控除が消えるため） */
+          const carriedOpen = carryOpenDecisions(prevReview, prevOpenRuns, prevOpenCands, openRunsOf(p.drawing), (p.drawing.openCand || []));
+          R.open = { ...carriedOpen.open };
+          Object.entries(carriedOpen.open).forEach(([k, rec]) => {
+            if (rec && rec.d === 'adopt' && k.startsWith('cand:')) { const c = (p.drawing.openCand || [])[+k.slice(5)]; if (c) addAdoptedOpenRun(p.drawing, c, openAdoptType(rec.t, c)); } });
           const prom = prevReview.promoted || [];
           if (prom.length && (p.drawing.polyFaces || []).length) {
             const pkey = P => (P || []).map(q => `${Math.round(q[0] * 1000)},${Math.round(q[1] * 1000)}`).join(';');
@@ -2347,7 +2490,7 @@ function stepRooms(ctx) {
             }
             p.drawing.polyFaces = left;
           }
-          if (Object.keys(R.fx).length || Object.keys(R.furn).length || (R.promoted && R.promoted.length)) p.drawing.review = R;
+          if (Object.keys(R.fx).length || Object.keys(R.furn).length || Object.keys(R.open).length || (R.promoted && R.promoted.length)) p.drawing.review = R;
         } catch (e2) { console.warn('確認の判断の引き継ぎに失敗', e2); } }
         /* 過去の判定（チェックパック）による自動決着：引き継ぎで判断が付かなかった
          * 物のうち、チェックパックで村中さんが確定した物と指紋が完全一致した物を
@@ -2516,6 +2659,63 @@ function stepRooms(ctx) {
           d.review = withFurnDecision(d.review, j, null); } });
       rvAfterFx(); return;
     }
+    /* 開口（設計1・2）。行の key は素の idx／ri。候補側は 'cand:' + idx が review の
+     * キー（従来どおり位置キー）。ラン側は、行の k（現在の ri）からランを取って
+     * 指紋で review のキー 'run:<指紋>' を作る（位置キー 'run:<ri>' では書かない：
+     * 候補の採用でランが足されると ri がずれるため。sw.102 の位置ずれバグの直し）。
+     * 指紋が取れないラン（a・b・len のどれかが無い物）は判断として書かない */
+    if (kind === 'open' || kind === 'openrun') {
+      const refreshOpenRuns = () => { if (!p.drawing.open) return; const plan = p.drawing.plan; p.rooms.forEach(r => { if (r.src === 'plan' && r.faces) r.openRuns = roomOpenRuns(r.faces, plan, effectiveOpen(p.drawing)); }); };
+      if (act === 'undo') {
+        keys.forEach(k => {
+          if (kind === 'open') {
+            const key = 'cand:' + k;
+            const rec = openDecision(d.review, key); if (!rec) return;
+            if (rec.d === 'adopt') { const c = (d.openCand || [])[k]; if (c) removeAdoptedOpenRun(d, c); }
+            d.review = withOpenDecision(d.review, key, null);
+          } else {
+            const r = openRunsOf(d)[k]; if (!r) return;
+            const fp = openFingerprint(r); if (!fp) return;
+            const key = 'run:' + fp;
+            const rec = openDecision(d.review, key); if (!rec) return;
+            d.review = withOpenDecision(d.review, key, null);
+          }
+        });
+        refreshOpenRuns(); rvAfterFx(); return;
+      }
+      if (act === 'adopt') {
+        keys.forEach(k => {
+          if (kind === 'open') {
+            const c = (d.openCand || [])[k]; if (!c) return;
+            d.review = withOpenDecision(d.review, 'cand:' + k, { d: 'adopt', ...(typeT ? { t: typeT } : {}), at: now, fp: openFingerprint(c) });
+            /* 種類が無ければ候補の検出した種類で足す（「まとめて採用」は typeT 無し。
+             * 種類を決めないと live ではランが足されず、読み直しでは 'g' で足されて
+             * 控除が変わってしまうため） */
+            const t = openAdoptType(typeT, c);
+            if (t === 'door' || t === 'window' || t === 'gap') addAdoptedOpenRun(d, c, t);
+          } else {
+            const r = openRunsOf(d)[k]; if (!r) return;
+            const fp = openFingerprint(r); if (!fp) return;
+            d.review = withOpenDecision(d.review, 'run:' + fp, { d: 'adopt', at: now, fp });
+          }
+        });
+        refreshOpenRuns(); rvAfterFx(); return;
+      }
+      if (act === 'reject') {
+        keys.forEach(k => {
+          if (kind === 'open') {
+            const c = (d.openCand || [])[k];
+            d.review = withOpenDecision(d.review, 'cand:' + k, { d: 'reject', at: now, fp: c ? openFingerprint(c) : null });
+          } else {
+            const r = openRunsOf(d)[k]; if (!r) return;
+            const fp = openFingerprint(r); if (!fp) return;
+            d.review = withOpenDecision(d.review, 'run:' + fp, { d: 'reject', at: now, fp });
+          }
+        });
+        refreshOpenRuns(); rvAfterFx(); return;
+      }
+      return;
+    }
     /* 区画 */
     if (act === 'reject') {
       keys.forEach(i => { const f = judgeFacesOf(d).find(q => String(q.i) === String(i)); if (!f) return;
@@ -2582,6 +2782,11 @@ function stepRooms(ctx) {
         const rvBox = body.querySelector('#dwgReview'); if (rvBox) rvBox.innerHTML = reviewBlock(p); return; }
       const keys = rvb.dataset.rvKeys ? rvb.dataset.rvKeys.split(',').map(s => (kind === 'face' ? s : +s)) : [kind === 'face' ? rvb.dataset.rvKey : +rvb.dataset.rvKey];
       if (act === 'zoom') { const ctx = reviewCtx(p); if (!ctx) return;
+        /* 開口の候補は中心に1.5mの余白、控除ランは両端の箱に0.6mの余白で飛ぶ */
+        if (kind === 'open') { const o = (ctx.opens || []).find(q => q.idx === keys[0]);
+          if (o && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([o.cx - 1.5, o.cy - 1.5, o.cx + 1.5, o.cy + 1.5]); } return; }
+        if (kind === 'openrun') { const r = (ctx.openRuns || [])[keys[0]];
+          if (r && r.a && r.b && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([Math.min(r.a[0], r.b[0]) - 0.6, Math.min(r.a[1], r.b[1]) - 0.6, Math.max(r.a[0], r.b[0]) + 0.6, Math.max(r.a[1], r.b[1]) + 0.6]); } return; }
         const en = kind === 'fx' ? ctx.fixtures.find(q => q.k === keys[0]) : kind === 'furn' ? ctx.furn.find(q => q.j === keys[0]) : ctx.faces.find(q => String(q.i) === String(keys[0]));
         if (en && en.b && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); const pd = 0.6; view.zoomTo([en.b[0] - pd, en.b[1] - pd, en.b[2] + pd, en.b[3] + pd]); } return; }
       if (act === 'name') { openRvFaceName(keys[0]); return; }
@@ -2599,10 +2804,6 @@ function stepRooms(ctx) {
     const hgb = e.target.closest('[data-hangcheck]');
     if (hgb) { const w = ((p.drawing.hangNotes || {}).unresolved || [])[+hgb.dataset.hangcheck];
       if (w && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([w.x - 1.5, w.y - 1.5, w.x + 1.5, w.y + 1.5]); }
-      return; }
-    const ocb = e.target.closest('[data-opencand]');
-    if (ocb) { const c = ((p.drawing && p.drawing.openCand) || [])[+ocb.dataset.opencand];
-      if (c && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([c.cx - 1.5, c.cy - 1.5, c.cx + 1.5, c.cy + 1.5]); }
       return; }
     const elb = e.target.closest('[data-elec]');
     if (elb) { const el = (p.drawing && p.drawing.elec) || null;
@@ -2860,7 +3061,7 @@ function stepRooms(ctx) {
         const ln = p.lines.filter(l => l.basis && Array.isArray(l.basis.rooms) && l.basis.rooms.some(id => wouldEmpty.some(r => r.id === id))).length;
         if (ln && !(await ask('部屋が消えます', `区画を外すと ${wouldEmpty.length} 部屋が消えます。その部屋には仕上げの行が ${ln} 件付いていて、行の「部屋」の結び付きが外れます（行そのものは残ります）。続けますか？`, { ok: '続ける', danger: true }))) return;
         p.rooms.forEach(r => { if (!r.faces || !r.faces.some(i => ids.has(i))) return; r.faces = r.faces.filter(i => !ids.has(i));
-          if (r.faces.length) { setGeo(r); if (p.drawing.open) r.openRuns = roomOpenRuns(r.faces, plan, p.drawing.open);
+          if (r.faces.length) { setGeo(r); if (p.drawing.open) r.openRuns = roomOpenRuns(r.faces, plan, effectiveOpen(p.drawing));
             if (/^区画 [\d・]+$/.test(r.name || '')) r.name = `区画 ${r.faces.map(i => (plan.faces.find(f => f.i === i) || {}).no).sort((x, y) => x - y).join('・')}`; } });
         const empty = p.rooms.filter(r => r.src === 'plan' && r.faces && !r.faces.length).map(r => r.id);
         p.rooms = p.rooms.filter(r => !empty.includes(r.id));

@@ -9,6 +9,9 @@ import {
   withFxDecision, withFurnDecision, withFaceDecision,
   rejectedFxKeys, adoptedFxType, fxDecision, emptyReview,
   pastFurnKey, matchPastVerdicts, symPreviewLabel,
+  openDecision, wallDecision, finDecision,
+  withOpenDecision, withWallDecision, withFinDecision,
+  openFingerprint, rejectedOpenFingerprints, confidenceTier, carryOpenDecisions,
 } from '../js/review.js';
 
 const FN = { toilet: '便器', urinal: '小便器', counter: '洗面台', sink: '手洗器・流し', bath: '浴槽', kitchen: 'キッチン', other: '器具ではない' };
@@ -276,4 +279,295 @@ test('プレビュー表記：類似を採用したら種類の名前になる�
   assert.equal(symPreviewLabel({ verdict: 'unknown', category: null }, null, FN), '不明');
   assert.equal(symPreviewLabel({ verdict: 'unknown', category: null }, { d: 'adopt', t: 'toilet' }, FN), '便器');
   assert.equal(symPreviewLabel(near, { d: 'adopt', t: 'other' }, FN), '洗面器');   // 器具ではないは種類にしない
+});
+
+/* ---- OpenTakeoff設計1＋2（sw.102候補・2026-12-12）：開口・壁・仕上げタグの承認と質問の土台 ---- */
+const openE = (idx, over = {}) => ({ idx, kind: 'door', cx: 1, cy: 2, len: 0.9, a: [0.55, 2], b: [1.45, 2], ev: 'gap+leaf', why: '壁の切れ目と羽根線があります（ドアの可能性）', ...over });
+const runE = (fi, over = {}) => ({ fi, ty: 'd', len: 0.9, a: [0, 0], b: [0.9, 0], ev: 'overlay', src: 'open2', ...over });
+
+/* ---------- 判断の記録：開口・壁・仕上げタグ ---------- */
+test('判断の記録（開口・壁・仕上げタグ）：空の欄があり、書く・消す・元は書き換えない', () => {
+  const r0 = emptyReview();
+  assert.deepEqual(r0.open, {});
+  assert.deepEqual(r0.wall, {});
+  assert.deepEqual(r0.fin, {});
+  assert.deepEqual(r0.fx, {});   // 既存の欄もそのまま
+  const r1 = withOpenDecision(r0, 'run:0', { d: 'adopt', t: 'door', at: 1 });
+  const r2 = withWallDecision(r1, 'w3', { d: 'reject', at: 2 });
+  const r3 = withFinDecision(r2, 'tag1', { d: 'adopt', t: 'フローリング', at: 3 });
+  assert.deepEqual(openDecision(r3, 'run:0'), { d: 'adopt', t: 'door', at: 1 });
+  assert.deepEqual(wallDecision(r3, 'w3'), { d: 'reject', at: 2 });
+  assert.deepEqual(finDecision(r3, 'tag1'), { d: 'adopt', t: 'フローリング', at: 3 });
+  assert.equal(openDecision(r3, 'run:9'), null);
+  assert.equal(openDecision(r0, 'run:0'), null);   // 元は書き換えない
+  const r4 = withOpenDecision(r3, 'run:0', null);
+  assert.equal(openDecision(r4, 'run:0'), null);
+  assert.equal(wallDecision(r4, 'w3').d, 'reject');   // 他の欄は残る
+});
+
+/* ---------- 開口の指紋と却下の集合 ---------- */
+test('開口の指紋：両端と種類と幅をmmに丸める。ty と kind のどちらでも作れる', () => {
+  const run = { a: [0, 0], b: [0.9004, 0], ty: 'd', len: 0.9 };
+  const run2 = { a: [0, 0], b: [0.8996, 0], ty: 'd', len: 0.9004 };
+  assert.equal(openFingerprint(run), openFingerprint(run2));
+  assert.equal(openFingerprint(run), '0|0|900|0|d|900');
+  const cand = { a: [0, 0], b: [0.9, 0], kind: 'door', len: 0.9 };
+  assert.equal(openFingerprint(cand), '0|0|900|0|door|900');
+  assert.notEqual(openFingerprint(run), openFingerprint(cand));   // 種類が違えば別の指紋
+  assert.equal(openFingerprint({ a: [0, 0], b: [0.9, 0], ty: 'd' }), null);   // 幅が無ければ作れない
+  assert.equal(openFingerprint({ ty: 'd', len: 0.9 }), null);
+  assert.equal(openFingerprint(null), null);
+});
+
+test('却下の開口の指紋：却下だけが集まる。指紋の無い却下は位置キーでも照合しない（直し：sw.102 の位置ずれバグで fp 無しのフォールバックを廃止）', () => {
+  let r = withOpenDecision(emptyReview(), 'run:0', { d: 'reject', at: 1, fp: '0|0|900|0|d|900' });
+  r = withOpenDecision(r, 'cand:1', { d: 'adopt', t: 'door', at: 2, fp: '1|1|1900|1|door|900' });
+  r = withOpenDecision(r, 'run:2', { d: 'reject', at: 3 });   // fp なし → 控除には使わない
+  assert.deepEqual([...rejectedOpenFingerprints(r)], ['0|0|900|0|d|900']);
+  assert.deepEqual([...rejectedOpenFingerprints(emptyReview())], []);
+});
+
+/* ---------- 確信度の3段 ---------- */
+test('確信度の3段：証拠2つ＋差が十分なら確定、接戦・証拠1つなら質問、証拠なし＋候補でなければ出さない', () => {
+  assert.equal(confidenceTier({ verdict: 'hit', score: 0.98, secondScore: 0.7, evidence: ['辞書', '形'] }), 'confirmed');
+  assert.equal(confidenceTier({ verdict: 'near', score: 0.85, secondScore: 0.7, evidence: ['辞書', '寸法'] }), 'confirmed');
+  assert.equal(confidenceTier({ verdict: 'hit', score: 0.98, secondScore: 0.95, evidence: ['辞書', '形'] }), 'question');   // 接戦は証拠2つでも質問
+  assert.equal(confidenceTier({ verdict: 'hit', score: 0.95, secondScore: 0.93, evidence: ['辞書'] }), 'question');   // 0.90以上でも差0.02
+  assert.equal(confidenceTier({ verdict: 'hit', score: 0.95, evidence: ['辞書'] }), 'question');   // 証拠1つ
+  assert.equal(confidenceTier({ verdict: 'hit', score: 0.95, evidence: [] }), 'question');   // 候補ではある
+  assert.equal(confidenceTier({ verdict: 'hit', evidence: 2 }), 'confirmed');   // 証拠は件数でもよい
+  assert.equal(confidenceTier({ verdict: 'unknown', evidence: [] }), 'dropped');
+  assert.equal(confidenceTier({ verdict: 'unknown' }), 'dropped');
+  assert.equal(confidenceTier({ verdict: 'unknown', evidence: ['ルール'] }), 'question');   // 候補になった物は質問に残す
+  assert.equal(confidenceTier({}), 'dropped');
+  assert.equal(confidenceTier({ verdict: 'hit', score: 0.9, secondScore: 0.85, evidence: ['辞書', '形'] }), 'confirmed');   // 差ちょうど0.05は接戦でない
+});
+
+test('確信度の3段：fixtureState と矛盾しない（確定→confirmed、類似→question、要確認→question/dropped）', () => {
+  // 確定の器具（形の裏付け＋辞書）は confirmed
+  assert.equal(fixtureState({ verdict: 'hit', shape: 'jbowl' }), 'confirmed');
+  assert.equal(confidenceTier({ verdict: 'hit', score: 0.98, secondScore: 0.7, evidence: ['辞書', '鉢の形'] }), 'confirmed');
+  // 類似の器具（辞書だけ・接戦）は question（確定にはならない）
+  assert.equal(fixtureState({ verdict: 'hit' }), 'near');
+  assert.equal(confidenceTier({ verdict: 'hit', score: 0.95, evidence: ['辞書'] }), 'question');
+  assert.equal(fixtureState({ verdict: 'near' }), 'near');
+  assert.equal(confidenceTier({ verdict: 'near', score: 0.8, secondScore: 0.78, evidence: ['辞書'] }), 'question');
+  // 要確認の器具（辞書不明）は question か dropped（確定にはならない）
+  assert.equal(fixtureState({ verdict: 'unknown' }), 'check');
+  assert.equal(confidenceTier({ verdict: 'unknown', evidence: [] }), 'dropped');
+  assert.equal(confidenceTier({ verdict: 'unknown', evidence: ['ルール'] }), 'question');
+});
+
+/* ---------- 開口の引き継ぎ ---------- */
+test('引き継ぎ（開口）：指紋が完全一致したランと候補の判断だけが移る', () => {
+  const oldRuns = [
+    { a: [0, 0], b: [0.9, 0], ty: 'd', len: 0.9 },
+    { a: [5, 5], b: [5.9, 5], ty: 'g', len: 0.9 },
+  ];
+  const oldCands = [{ idx: 3, kind: 'window', a: [1, 1], b: [1.9, 1], len: 0.9 }];
+  let review = withOpenDecision(emptyReview(), 'run:0', { d: 'adopt', t: 'door', at: 1 });
+  review = withOpenDecision(review, 'run:1', { d: 'reject', at: 2 });
+  review = withOpenDecision(review, 'cand:0', { d: 'adopt', t: 'window', at: 3 });
+  const newRuns = [
+    { a: [5, 5], b: [5.9, 5], ty: 'g', len: 0.9 },
+    { a: [0, 0], b: [0.9, 0], ty: 'd', len: 0.9 },
+  ];
+  const newCands = [{ idx: 7, kind: 'window', a: [1, 1], b: [1.9, 1], len: 0.9 }];
+  const c = carryOpenDecisions(review, oldRuns, oldCands, newRuns, newCands);
+  /* 直し：ラン側の出力キーは指紋形 'run:<指紋>'。fp の無い古い記録は、判断に使った
+   * 指紋が rec.fp に正規化されて返る。候補側は従来どおり位置キー */
+  assert.deepEqual(c.open['run:0|0|900|0|d|900'], { d: 'adopt', t: 'door', at: 1, fp: '0|0|900|0|d|900' });
+  assert.deepEqual(c.open['run:5000|5000|5900|5000|g|900'], { d: 'reject', at: 2, fp: '5000|5000|5900|5000|g|900' });
+  assert.deepEqual(c.open['cand:0'], { d: 'adopt', t: 'window', at: 3 });
+  assert.equal(Object.keys(c.open).length, 3);
+});
+
+test('引き継ぎ（開口）：同じ形のランと候補は別の指紋空間で、混ざらない', () => {
+  const geom = { a: [0, 0], b: [0.9, 0], len: 0.9 };
+  const oldRuns = [{ ...geom, ty: 'door' }];
+  const oldCands = [{ ...geom, kind: 'door' }];
+  let review = withOpenDecision(emptyReview(), 'run:0', { d: 'reject', at: 1 });
+  review = withOpenDecision(review, 'cand:0', { d: 'adopt', t: 'door', at: 2 });
+  const c = carryOpenDecisions(review, oldRuns, oldCands, [{ ...geom, ty: 'door' }], [{ ...geom, kind: 'door' }]);
+  /* 直し：ラン側の出力キーは指紋形。fp の無い古い記録は指紋が正規化されて返る */
+  assert.deepEqual(c.open['run:0|0|900|0|door|900'], { d: 'reject', at: 1, fp: '0|0|900|0|door|900' });
+  assert.deepEqual(c.open['cand:0'], { d: 'adopt', t: 'door', at: 2 });
+  // 新しい側にランが無ければ、同じ形の候補があってもランの判断は移らない
+  const c2 = carryOpenDecisions(review, oldRuns, oldCands, [], [{ ...geom, kind: 'door' }]);
+  assert.deepEqual(c2.open, { 'cand:0': { d: 'adopt', t: 'door', at: 2 } });
+});
+
+test('引き継ぎ（開口）：同じ指紋が新しい側に2件あれば移さない。種別の無いキーは移さない', () => {
+  const run = { a: [0, 0], b: [0.9, 0], ty: 'd', len: 0.9 };
+  const review = withOpenDecision(emptyReview(), 'run:0', { d: 'adopt', t: 'door', at: 1 });
+  const dup = carryOpenDecisions(review, [run], [], [run, { ...run }], []);
+  assert.deepEqual(dup.open, {});
+  const noKind = withOpenDecision(emptyReview(), '0', { d: 'adopt', t: 'door', at: 1 });
+  assert.deepEqual(carryOpenDecisions(noKind, [run], [], [run], []).open, {});
+  assert.deepEqual(carryOpenDecisions(null, [run], [], [run], []).open, {});
+  // 記録した fp があればそれを使う
+  const withFp = withOpenDecision(emptyReview(), 'run:0', { d: 'adopt', t: 'door', at: 1, fp: openFingerprint(run) });
+  assert.deepEqual(carryOpenDecisions(withFp, [run], [], [{ ...run }], []).open['run:' + openFingerprint(run)], { d: 'adopt', t: 'door', at: 1, fp: openFingerprint(run) });   // 直し：出力キーは指紋形
+});
+
+/* ---------- キュー：開口の候補（質問） ---------- */
+test('キュー：開口の候補は種類を先頭にした3択の質問になる。overlay は切れ目を先頭に', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE, fixtures: [], faces: [], furn: [],
+    opens: [
+      openE(0, { kind: 'door' }),
+      openE(1, { kind: 'window', a: [2, 2], b: [2.9, 2], len: 1.2 }),
+      openE(2, { kind: 'gap', a: [4, 4], b: [4.5, 4], len: 0.5 }),
+      openE(3, { kind: 'overlay', a: [6, 6], b: [6.8, 6], len: 0.8 }),
+    ],
+    openRuns: [],
+  });
+  assert.equal(q.remaining, 4);
+  const flat = q.rows.flatMap(r => r.type === 'item' ? [r.item] : r.items);
+  const byKey = Object.fromEntries(flat.map(i => [i.key, i]));
+  assert.deepEqual(byKey[0].ask, [['door', 'ドア'], ['window', '窓'], ['gap', '切れ目']]);
+  assert.deepEqual(byKey[1].ask, [['window', '窓'], ['door', 'ドア'], ['gap', '切れ目']]);
+  assert.deepEqual(byKey[2].ask, [['gap', '切れ目'], ['door', 'ドア'], ['window', '窓']]);
+  assert.deepEqual(byKey[3].ask, [['gap', '切れ目'], ['door', 'ドア'], ['window', '窓']]);
+  assert.equal(byKey[0].title, '開口の候補 ドア 幅 0.9m');
+  assert.equal(byKey[1].title, '開口の候補 窓 幅 1.2m');
+  assert.equal(byKey[2].title, '開口の候補 切れ目 幅 0.5m');
+  assert.equal(byKey[3].title, '開口の候補 開口 幅 0.8m');
+  assert.equal(byKey[0].state, 'check');
+  assert.equal(byKey[0].money, true);
+  assert.equal(byKey[0].counter, '');
+  assert.deepEqual(byKey[0].b, [0.55, 2, 1.45, 2]);
+  assert.ok(byKey[0].reason.includes('壁の切れ目と羽根線があります'));
+  assert.ok(byKey[0].reason.includes('gap+leaf'));
+  assert.equal(byKey[0].sig, 'open|door|gap+leaf|0.9');
+  assert.equal(q.tiers.questions, 4);
+  assert.equal(q.counts.questions, 4);
+});
+
+test('キュー：同じ署名の開口の候補は束ねる（幅は10cmに丸める）', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE, fixtures: [], faces: [], furn: [],
+    opens: [
+      openE(0, { a: [0, 0], b: [0.93, 0], len: 0.93 }),
+      openE(1, { a: [5, 5], b: [5.94, 5], len: 0.94 }),
+      openE(2, { a: [9, 9], b: [10.2, 9], len: 1.2 }),
+    ],
+    openRuns: [],
+  });
+  assert.equal(q.remaining, 3);
+  const g = q.rows.find(r => r.type === 'group');
+  assert.ok(g && g.items.length === 2 && g.kind === 'open');
+  assert.equal(g.sig, 'open|door|gap+leaf|0.9');
+});
+
+test('キュー：判断済みの開口の候補は done に入る（kind は open）', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE, fixtures: [], faces: [], furn: [],
+    opens: [openE(0, { decision: { d: 'adopt', t: 'door', at: 1 } }), openE(1)],
+    openRuns: [],
+  });
+  assert.equal(q.remaining, 1);
+  assert.equal(q.done.length, 1);
+  assert.equal(q.done[0].kind, 'open');
+  assert.equal(q.done[0].key, 0);
+  assert.equal(q.counts.questions, 1);   // 判断済みは数えない
+});
+
+/* ---------- キュー：開口の控除ラン ---------- */
+test('キュー：開口の控除ランは確定の行で、理由に自動控除の注記が付く。判断済みは done', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE, fixtures: [], faces: [], furn: [],
+    opens: [],
+    openRuns: [
+      runE(0),
+      runE(1, { ty: 'g', len: 1.2, a: [2, 2], b: [3.2, 2], decision: { d: 'reject', at: 1 } }),
+    ],
+  });
+  assert.equal(q.remaining, 1);
+  assert.equal(q.done.length, 1);
+  assert.equal(q.done[0].kind, 'openrun');
+  const it = q.rows.find(r => r.type === 'item').item;
+  assert.equal(it.kind, 'openrun');
+  assert.equal(it.state, 'confirmed');
+  assert.equal(it.title, '開口の控除 幅 0.9m');
+  assert.equal(it.money, true);
+  assert.equal(it.ask, null);
+  assert.ok(it.reason.includes('自動で壁面積から引いています'));
+  assert.ok(it.reason.includes('overlay'));
+  assert.equal(it.sig, 'openrun|d|open2|0.9');
+});
+
+/* ---------- キュー：並び・dropped・questions ---------- */
+test('キュー：質問を先に、次に金額、区画は最後。開口の候補は質問、控除ランは金額', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE,
+    fixtures: [fxE(4, { verdict: 'near', shown: 'toilet' })],   // 類似・金額
+    faces: [faceE(11, { judge: 'unknown', why: [], area: 1 })],   // 区画
+    furn: [],
+    opens: [openE(0)],   // 質問
+    openRuns: [runE(0)],   // 金額（確定の控除）
+  });
+  const flat = q.rows.flatMap(r => r.type === 'item' ? [r.item] : r.items);
+  assert.deepEqual(flat.map(i => i.kind), ['open', 'fx', 'openrun', 'face']);
+  assert.equal(q.tiers.money, 3);
+  assert.equal(q.tiers.later, 1);
+  assert.equal(q.tiers.questions, 1);
+});
+
+test('キュー：補足区画で judge が unknown の物だけ dropped に数える', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE, fixtures: [], furn: [],
+    faces: [
+      faceE(1, { supp: true, judge: 'unknown' }),   // 数える
+      faceE(2, { supp: true, judge: 'unknown' }),   // 数える
+      faceE(3, { supp: true, judge: 'out' }),   // 部屋でないと決まった物は数えない
+      faceE(4, { supp: true, judge: 'room', why: ['器具'] }),   // 補足の確定はキューに出る
+      faceE(5, { supp: true, judge: 'unknown', decision: { d: 'reject', at: 1 } }),   // 判断済みは数えない
+      faceE(6, { supp: false, judge: 'unknown' }),   // エンジン区画の不明はキューに出る
+    ],
+  });
+  assert.equal(q.counts.dropped, 2);
+  assert.equal(q.remaining, 2);   // face 4 と face 6
+  assert.equal(q.done.length, 1);
+});
+
+test('キュー：questions は ask を持つ未判断の行だけを数える（判断済みは数えない）', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE,
+    fixtures: [
+      fxE(0, { t: 'sink', shown: 'sink', verdict: 'unknown', category: null, tfRule: 'basin-kind', tfConfirm: true, tfReason: '洗面台か手洗器か、図面の形だけでは決められません' }),
+      fxE(1, { verdict: 'near' }),
+      fxE(2, { t: 'sink', shown: 'sink', verdict: 'unknown', category: null, tfRule: 'basin-kind', tfConfirm: true, decision: { d: 'adopt', t: 'sink', at: 1 } }),
+    ],
+    faces: [], furn: [],
+    opens: [openE(0)],
+    openRuns: [],
+  });
+  assert.equal(q.counts.questions, 2);   // basin-kind 1件＋開口1件
+  assert.equal(q.tiers.questions, 2);
+  assert.equal(q.remaining, 3);
+});
+
+/* ---------- 判断ゼロ不変 ---------- */
+test('判断ゼロ不変：opens・openRuns が無ければ従来の戻り値と変わらない', () => {
+  const ctx = {
+    fixNames: FN, countableTypes: COUNTABLE,
+    fixtures: [fxE(1), fxE(2, { verdict: 'unknown', shown: 'urinal' })],
+    faces: [faceE(3), faceE(4, { judge: 'room', why: ['ゾーン'] }), faceE(5, { supp: true, judge: 'unknown' })],
+    furn: [{ j: 5, b: [0, 0, 1, 1], category: '小便器', score: 0.97 }],
+  };
+  const a = buildReviewQueue(ctx);
+  const b = buildReviewQueue({ ...ctx, opens: [], openRuns: [] });
+  assert.deepEqual(b, a);
+  assert.equal(a.counts.dropped, 1);   // supp+unknown は従来から外していた分
+  assert.equal(a.counts.questions, 0);
+  assert.equal(a.tiers.questions, 0);
+  assert.equal(a.tiers.money, 3);
+  assert.equal(a.tiers.later, 2);
+  const empty = buildReviewQueue({ fixNames: FN, countableTypes: COUNTABLE });
+  assert.deepEqual(empty.rows, []);
+  assert.equal(empty.remaining, 0);
+  assert.equal(empty.counts.dropped, 0);
+  assert.equal(empty.counts.questions, 0);
+  assert.equal(empty.tiers.questions, 0);
 });

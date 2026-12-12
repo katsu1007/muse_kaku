@@ -75,11 +75,18 @@ export function faceState(f) {
 
 /* ---------- 判断の記録（§3.1） ---------- */
 
-export function emptyReview() { return { fx: {}, furn: {}, faces: {}, zones: {} }; }
+export function emptyReview() { return { fx: {}, furn: {}, faces: {}, zones: {}, open: {}, wall: {}, fin: {} }; }
 const sec = (review, name) => (review && review[name]) || {};
 export function fxDecision(review, k) { return sec(review, 'fx')[k] || null; }
 export function furnDecision(review, j) { return sec(review, 'furn')[j] || null; }
 export function faceDecision(review, i) { return sec(review, 'faces')[String(i)] || null; }
+/* 開口・壁・仕上げタグの判断（設計1：承認の記録を器具・家具・区画以外にも広げる。
+ * キーはいずれも文字列。開口は 'run:<指紋>'（控除ラン）か 'cand:<通し番号>'（候補）。
+ * 'run:<通し番号>' は旧来の位置キーで、読み直しの引き継ぎ（carryOpenDecisions）の
+ * 入力だけが受け付ける（sw.102 の位置ずれバグの直し。キュー・控除・書き込みは指紋だけ） */
+export function openDecision(review, k) { return sec(review, 'open')[k] || null; }
+export function wallDecision(review, k) { return sec(review, 'wall')[k] || null; }
+export function finDecision(review, k) { return sec(review, 'fin')[k] || null; }
 
 /* 判断を書いた新しい review を返す（元の物は書き換えない） */
 export function withFxDecision(review, k, rec) {
@@ -100,6 +107,24 @@ export function withFaceDecision(review, i, rec) {
   if (rec) faces[String(i)] = rec; else delete faces[String(i)];
   return { ...r, faces };
 }
+export function withOpenDecision(review, k, rec) {
+  const r = { ...emptyReview(), ...(review || {}) };
+  const open = { ...sec(r, 'open') };
+  if (rec) open[k] = rec; else delete open[k];
+  return { ...r, open };
+}
+export function withWallDecision(review, k, rec) {
+  const r = { ...emptyReview(), ...(review || {}) };
+  const wall = { ...sec(r, 'wall') };
+  if (rec) wall[k] = rec; else delete wall[k];
+  return { ...r, wall };
+}
+export function withFinDecision(review, k, rec) {
+  const r = { ...emptyReview(), ...(review || {}) };
+  const fin = { ...sec(r, 'fin') };
+  if (rec) fin[k] = rec; else delete fin[k];
+  return { ...r, fin };
+}
 
 /* 却下された器具の番号の集合（数・部屋判定・縮尺の標本から外す時に使う） */
 export function rejectedFxKeys(review) {
@@ -111,6 +136,17 @@ export function rejectedFxKeys(review) {
 export function adoptedFxType(review, k) {
   const rec = fxDecision(review, k);
   return rec && rec.d === 'adopt' ? (rec.t || null) : null;
+}
+/* 却下された開口の指紋の集合（控除から外す時に使う）。指紋が無い却下はここには
+ * 入れない（位置キー 'run:<ri>' では照合しない。候補の採用でランが足されると ri が
+ * ずれるため）。指紋の無い却下が書かれないことは、書き込み側（project.js の rvDecide）
+ * と引き継ぎ（carryOpenDecisions。記録の fp を正規化する）で閉じている：控除ランは
+ * openRunsOf 由来で常に a・b・len を持ち、openFingerprint が null になる物は
+ * 判断として書かない */
+export function rejectedOpenFingerprints(review) {
+  const out = new Set();
+  Object.entries(sec(review, 'open')).forEach(([k, rec]) => { if (rec && rec.d === 'reject' && rec.fp) out.add(rec.fp); });
+  return out;
 }
 
 /* ---------- 指紋と引き継ぎ（§3.2・決め2=A） ---------- */
@@ -124,6 +160,30 @@ export function fxFingerprint(x) {
 export function furnFingerprint(c, category) {
   if (!c || !c.b || c.b.length < 4) return null;
   return [...c.b.map(v => Math.round(v * 1000)), category || ''].join('|');
+}
+/* 開口の指紋：両端（mmに丸め）＋種類＋幅（mmに丸め）。ランと候補で同じ形の物が
+ * あっても、呼び出し側（carryOpenDecisions）が 'run:' / 'cand:' の接頭辞を付けて
+ * 別の指紋空間にする。ty（ラン：'d' など）か kind（候補：'door' など）のどちらか */
+export function openFingerprint(x) {
+  if (!x || !x.a || !x.b || x.a.length < 2 || x.b.length < 2 || typeof x.len !== 'number') return null;
+  return [...x.a.map(v => Math.round(v * 1000)), ...x.b.map(v => Math.round(v * 1000)), x.ty || x.kind || '', Math.round(x.len * 1000)].join('|');
+}
+
+/* 確信度の3段（設計2）。材料: { verdict: 'hit'|'near'|'unknown', score, secondScore,
+ *   evidence: 証拠の配列（または件数） }。接戦ルール（0.90以上でも2位との差が0.05未満
+ *   なら確定にしない）をここでも使う。
+ *   'confirmed'：証拠が2つ以上そろい、2位との差が十分ある物
+ *   'question'：1位はあるが2位との差が小さい、または証拠が1つだけの物
+ *   'dropped'：証拠が無く候補にもならない物（提案にも質問にも出さない）
+ * fixtureState（confirmed/near/check）との対応：confirmed→confirmed、near→question、
+ * check→question または dropped（決して confirmed にはならない） */
+export function confidenceTier({ verdict, score, secondScore, evidence } = {}) {
+  const evN = Array.isArray(evidence) ? evidence.length : (typeof evidence === 'number' ? evidence : 0);
+  const close = typeof score === 'number' && typeof secondScore === 'number' && secondScore > 0 && score - secondScore < 0.05;
+  if (evN === 0 && verdict !== 'hit' && verdict !== 'near') return 'dropped';
+  if (close) return 'question';
+  if (evN >= 2) return 'confirmed';
+  return 'question';
 }
 
 /* 読み直しの引き継ぎ。古い判断（oldReview・材料は oldFx/oldFurnVerdicts）から、
@@ -173,6 +233,75 @@ export function carryFixtureDecisions(oldReview, oldFx, oldFurnVerdicts, newFx, 
     } else {
       out.furn[nv.j] = { ...rec };
     }
+  });
+  return out;
+}
+
+/* 開口の読み直しの引き継ぎ（設計1・決め2=A を開口にも広げる）。
+ * oldReview.open のキー：ラン側は 'run:<旧ラン配列の添字>'（旧来の位置キー）か
+ * 'run:<指紋>'（新しい指紋キー）の両方を受け付ける。候補側は 'cand:<旧候補配列の
+ * 添字>'（位置キーのまま）。形の指紋（openFingerprint）の完全一致＋両側とも一意の
+ * 時だけ移す。ランと候補は別々の指紋空間（指紋に 'run:' / 'cand:' の接頭辞を付ける）
+ * なので、同じ形のランと候補が混ざることはない。仕上げタグと区画と同じく、壁の判断は
+ * ここでは引き継がない（壁の形の指紋は設計3の型付けと一緒に決める）。
+ * 戻り値: { open: {key: rec} }（ラン側のキーは必ず 'run:<指紋>'、候補側のキーは
+ * 'cand:<新添字>'）。ラン側の記録は、判断に使った指紋を rec.fp に正規化して返す
+ * （rec.fp が無い古い却下も、指紋で照合できる形で引き継ぐため） */
+export function carryOpenDecisions(oldReview, oldRuns, oldCands, newRuns, newCands) {
+  const out = { open: {} };
+  if (!oldReview) return out;
+  const group = (items, prefix) => {
+    const m = new Map();
+    (items || []).forEach((it, idx) => {
+      const fp = openFingerprint(it); if (!fp) return;
+      const key = prefix + fp;
+      if (!m.has(key)) m.set(key, []);
+      m.get(key).push(idx);
+    });
+    return m;
+  };
+  const oldRunByFp = group(oldRuns, 'run:'), newRunByFp = group(newRuns, 'run:');
+  const oldCandByFp = group(oldCands, 'cand:'), newCandByFp = group(newCands, 'cand:');
+  const oldOpen = sec(oldReview, 'open');
+  Object.entries(oldOpen).forEach(([k, rec]) => {
+    if (!rec) return;
+    const isRun = k.startsWith('run:'), isCand = k.startsWith('cand:');
+    if (!isRun && !isCand) return;   // 種別が分からないキーは引き継がない
+    if (isCand) {
+      /* 候補側は従来どおり：位置キーで照合し、出力も位置キー */
+      const idx = Number(k.slice(5));
+      if (!Number.isInteger(idx) || idx < 0) return;
+      const x = (oldCands || [])[idx]; if (!x) return;
+      const fp = rec.fp || openFingerprint(x); if (!fp) return;
+      const key = 'cand:' + fp;
+      const olds = (oldCandByFp.get(key) || []).filter(i => oldOpen['cand:' + i]);
+      const news = newCandByFp.get(key) || [];
+      if (olds.length !== 1 || news.length !== 1) return;   // 複数候補は引き継がない
+      out.open['cand:' + news[0]] = { ...rec };
+      return;
+    }
+    /* ラン側：入力は位置キー 'run:<整数>' と指紋キー 'run:<指紋>' の両方を受け付ける。
+     * rec.fp があればそれを優先し、無ければ位置キーなら旧ラン配列の添字から、
+     * 指紋キーならキーそのものから指紋を取る。出力は必ず指紋形 'run:<指紋>' */
+    const suffix = k.slice(4);
+    let fp = rec.fp || null;
+    if (!fp) {
+      if (/^\d+$/.test(suffix)) {
+        const x = (oldRuns || [])[+suffix]; if (!x) return;
+        fp = openFingerprint(x);
+      } else {
+        fp = suffix;   // 指紋形のキーそのもの
+      }
+    }
+    if (!fp) return;
+    const key = 'run:' + fp;
+    /* 旧側の同指紋ランで判断を持つ物の件数（位置キー・指紋キーのどちらでも数える。
+     * 内壁の両側のように同指紋のランが2件ある時は、1つの指紋キー判断が両方を覆う
+     * ため2件になり、両側とも一意の条件で引き継がない） */
+    const olds = (oldRunByFp.get(key) || []).filter(i => oldOpen['run:' + i] || oldOpen[key]);
+    const news = newRunByFp.get(key) || [];
+    if (olds.length !== 1 || news.length !== 1) return;   // 複数候補は引き継がない
+    out.open[key] = rec.fp ? { ...rec } : { ...rec, fp };
   });
   return out;
 }
@@ -298,17 +427,42 @@ function faceReason(f) {
  * { fixtures: [{ k, b, t, shown, countable, ...fixtureState の材料, decision }],
  *   furn:     [{ j, b, category, score, second, secondScore, sizeVeto, decision }],
  *   faces:    [{ i, supp, judge, why, area, name, decision, off, inRoom }],
+ *   opens:    [{ idx, kind: 'window'|'door'|'gap'|'overlay', cx, cy, len, a, b, ev, why, decision, fp }],
+ *   openRuns: [{ fi, ty, len, a, b, ev, src, decision, fp }],
  *   fixNames: { type: 表示名 }, countableTypes: [明細に効く種類] }
- * 戻り値: { rows, remaining, done, tiers: { money, later }, counts: { fx, furn, face } }
+ * 戻り値: { rows, remaining, done, tiers: { money, later, questions },
+ *   counts: { fx, furn, face, dropped, questions } }
  *   rows: [{ type:'item', item } | { type:'group', ... }]（並び順どおり）
  *   item: { kind, key, state, title, reason, counter, b, area, sig, decision, money }
  *   remaining: 未判断の件数（行数ではなく件数。束ねの中身も数える）
- *   done: 判断済みの一覧（取り消しのために出す） */
+ *   done: 判断済みの一覧（取り消しのために出す）
+ *   counts.dropped: 補足区画（supp）で judge が 'unknown' のためキューから外した件数
+ *   counts.questions / tiers.questions: ask を持つ未判断の行の件数 */
+
+/* 開口の種類の表示名（review.js 内で決める。設計2の質問の選択肢と共用） */
+const OPEN_KIND_LABEL = { window: '窓', door: 'ドア', gap: '切れ目', overlay: '開口' };
+const OPEN_ASK_BASE = [['door', 'ドア'], ['window', '窓'], ['gap', '切れ目']];
+/* 開口の候補の質問：検出した種類を先頭にした3択。'overlay'（重ね開口）の時は
+ * 種類が決まっていないので 'gap'（切れ目）を先頭にする。「分からない」は答えずに
+ * 残す（新しい判断値は作らない。洗面台／手洗器の二択と同じ扱い） */
+function openAsk(kind) {
+  const first = kind === 'overlay' ? 'gap' : kind;
+  const head = OPEN_ASK_BASE.find(([v]) => v === first) || ['gap', '切れ目'];
+  return [head, ...OPEN_ASK_BASE.filter(([v]) => v !== first)];
+}
+/* 開口の両端 a・b から外形の箱を作る（キュー行の b。タップで飛ぶ場所のため） */
+function openBox(o) {
+  if (!o || !o.a || !o.b || o.a.length < 2 || o.b.length < 2) return null;
+  return [Math.min(o.a[0], o.b[0]), Math.min(o.a[1], o.b[1]), Math.max(o.a[0], o.b[0]), Math.max(o.a[1], o.b[1])];
+}
+/* 幅を10cmに丸める（sig 用。10cm違いは同じ物とみなして束ねる） */
+const len10 = len => Math.round((typeof len === 'number' ? len : 0) * 10) / 10;
 export function buildReviewQueue(ctx) {
   const fixNames = (ctx && ctx.fixNames) || {};
   const countable = new Set((ctx && ctx.countableTypes) || []);
   const items = [];
   const done = [];
+  let dropped = 0;   // 補足区画で judge 'unknown' のためキューから外した件数
   /* 器具 */
   for (const e of (ctx && ctx.fixtures) || []) {
     const st = fixtureState(e);
@@ -345,7 +499,7 @@ export function buildReviewQueue(ctx) {
   for (const f of (ctx && ctx.faces) || []) {
     if (f.decision) { done.push({ kind: 'face', key: f.i, state: faceState(f), decision: f.decision, title: f.name || `区画 ${f.i}` }); continue; }
     if (f.off || f.inRoom) continue;
-    if (f.supp && f.judge !== 'room' && f.judge !== 'hold') continue;   // 補足は部屋らしい物だけ（不明な断片は数えない）
+    if (f.supp && f.judge !== 'room' && f.judge !== 'hold') { if (f.judge === 'unknown') dropped++; continue; }   // 補足は部屋らしい物だけ（不明な断片は数えない）
     const st = faceState(f);
     if (!st) continue;
     if (!f.supp && st === 'confirmed') continue;   // 確定の区画は今までどおりタップで部屋にする（キューに出さない）
@@ -356,14 +510,47 @@ export function buildReviewQueue(ctx) {
       sig: ['face', st, f.supp ? 'supp' : 'eng', f.judge || '', (f.why || []).join('+')].join('|'),
     });
   }
-  /* 並び：器具（要確認→類似、明細に効く物から）→ 区画（要確認→類似→確定、広い物から） */
+  /* 開口の候補（js/openings.js の candidates）。数量には触らない提案で、種類を
+   * 質問として聞く。state は 'check'（要確認）。「分からない」は答えずに残す */
+  for (const o of (ctx && ctx.opens) || []) {
+    const title = `開口の候補 ${OPEN_KIND_LABEL[o.kind] || '開口'} 幅 ${o.len}m`;
+    if (o.decision) { done.push({ kind: 'open', key: o.idx, state: 'check', decision: o.decision, title }); continue; }
+    items.push({
+      kind: 'open', key: o.idx, state: 'check', b: openBox(o), money: true, countable: true,
+      title,
+      reason: o.why ? (o.ev ? `${o.why}（${o.ev}）` : o.why) : (o.ev || ''),
+      counter: '',
+      ask: openAsk(o.kind),
+      sig: ['open', o.kind || '', o.ev || '', len10(o.len)].join('|'),
+    });
+  }
+  /* 開口の控除ラン（今自動で壁面積から引いている確かな物）。承認待ちの提案として
+   * キューに出し、誤りなら却下できるようにする。state は 'confirmed' で、判断が
+   * 無ければ従来どおり引いたまま（判断ゼロ不変） */
+  for (const [ri, r] of ((ctx && ctx.openRuns) || []).entries()) {
+    const title = `開口の控除 幅 ${r.len}m`;
+    if (r.decision) { done.push({ kind: 'openrun', key: ri, state: 'confirmed', decision: r.decision, title }); continue; }
+    items.push({
+      kind: 'openrun', key: ri, state: 'confirmed', b: openBox(r), money: true, countable: true,
+      title,
+      reason: (r.ev ? `根拠：${r.ev}。` : '') + '自動で壁面積から引いています。誤りなら却下してください',
+      counter: '',
+      ask: null,
+      sig: ['openrun', r.ty || '', r.src || '', len10(r.len)].join('|'),
+    });
+  }
+  /* 並び：質問（ask あり）を先に → 金額に直結する物 → 区画は最後。
+   * 質問・金額の中では既存の並び（要確認→類似・明細に効く物から、器具を先に・
+   * 候補を後に）を保つ。区画は従来どおり状態順・広い順 */
   /* 器具と家具側の候補は番号の体系が違うので、混ぜて並べると同じ署名の束ねが
    * 途中で切れる。状態の中で、器具を先に・候補を後に分けて並べる */
   const fxItems = items.filter(i => i.kind !== 'face')
     .sort((a, b) => (RV_ORDER[a.state] - RV_ORDER[b.state]) || ((a.kind === 'furn') - (b.kind === 'furn')) || (Number(b.countable) - Number(a.countable)) || (a.key - b.key));
   const faceItems = items.filter(i => i.kind === 'face')
     .sort((a, b) => (RV_ORDER[a.state] - RV_ORDER[b.state]) || ((b.area || 0) - (a.area || 0)));
-  const ordered = [...fxItems, ...faceItems];
+  const hasAsk = i => i.ask && i.ask.length > 0;
+  const ordered = [...fxItems.filter(hasAsk), ...fxItems.filter(i => !hasAsk(i)), ...faceItems];
+  const questions = ordered.filter(hasAsk).length;
   /* 同じ署名の束ね（2件以上・隣り合った物だけ） */
   const rows = [];
   for (const it of ordered) {
@@ -376,15 +563,18 @@ export function buildReviewQueue(ctx) {
     rows,
     remaining: ordered.length,
     done,
-    /* 金額への効き方での内訳（未判断の件数）：money は器具・家具側の候補
+    /* 金額への効き方での内訳（未判断の件数）：money は器具・家具側の候補・開口
      * （採用・却下が明細の数を動かす）、later は区画（部屋にしない限り
-     * 見積は動かないので後回しにできる）。並びは元々お金の効く順なので、
-     * これは表示のグループ分けと件数の併記にだけ使う */
-    tiers: { money: fxItems.length, later: faceItems.length },
+     * 見積は動かないので後回しにできる）、questions は ask を持つ未判断の行
+     * （質問として先に並ぶ物）。並びは元々お金の効く順なので、これは表示の
+     * グループ分けと件数の併記にだけ使う */
+    tiers: { money: fxItems.length, later: faceItems.length, questions },
     counts: {
       fx: fxItems.filter(i => i.kind === 'fx').length,
       furn: fxItems.filter(i => i.kind === 'furn').length,
       face: faceItems.length,
+      dropped,
+      questions,
     },
   };
 }
