@@ -24,6 +24,7 @@ import { computeCoverage } from './coverage.js';
 import { supplementFaces, polygonizeFaces, segsWithoutClusters } from './polygonize.js';
 import { extractDxfDims, checkDimensions, dimCheckFor } from './dxf-dims.js';
 import { checkDimsBySheet, dimSheetsFor } from './dimsheet.js';
+import { measureMagicFill, magicFillFor } from './magicfill.js';
 import { estimateSymScale, symScaleFor, scaleCheck, scaleTargetFor, userCoef, scaleGeomBy } from './symscale.js';
 import { buildDrawInfo } from './drawinfo.js';
 import { linkLegend } from './legendlink.js';
@@ -662,6 +663,24 @@ function roomSummary(d) {
     <span class="small muted">全 ${c.total} 区画。緑は名前・器具・ドア・ゾーンの根拠がある区画です。${d.reader !== 'v2' && (d.polyFaces || []).length ? `うち ${(d.polyFaces || []).length} 件は、区画として拾えなかった床を線から作った補足区画です。` : ''}色は図面の「室」ボタンで消せます。部屋・見積には影響しません</span></div>`;
 }
 
+/* 塗りつぶしの答え合わせの材料（js/magicfill.js・sw.106）：部屋と判定された面だけを測る。
+ * 面の名前は区画の確認の行と同じ決め方（面の名前→ゾーンの名前）。全部の面を測ると、
+ * 巨大な外側の面・表の中の面まで入って部屋の比べが汚れるため、roomIds で部屋面に絞る。
+ * 読み込みの最後に1回だけ作る（coverage と同じ。ゾーンを直した後は古くなる。
+ * roomJudge はキャッシュ付きのため、ここで呼んでも確認リストの表示は重くならない） */
+function buildMagicFill(d) {
+  if (!d || !d.plan || !Array.isArray(d.plan.segs) || !d.plan.segs.length) return null;
+  const rj = roomJudge(d);
+  if (!rj) return null;
+  const roomIds = new Set();
+  judgeFacesOf(d).forEach(f => { if (f && rj.map[f.i] === 'room') roomIds.add(f.i); });
+  if (!roomIds.size) return null;
+  const zoneNameOf = new Map();
+  (d.zones || []).forEach(z => { if (z.name) (z.faces || []).forEach(i => { if (!zoneNameOf.has(i)) zoneNameOf.set(i, z.name); }); });
+  const faces = judgeFacesOf(d).map(f => ({ ...f, name: f.name || zoneNameOf.get(f.i) || '' }));
+  return measureMagicFill({ segs: d.plan.segs, faces, sheets: (d.analysis && d.analysis.sheets) || [], roomIds });
+}
+
 function fixSummary(d) {
   const fx = d.fixtures || [];
   if (!fx.length) return d.fixtures ? '<div class="small muted" style="margin-top:8px">器具は見つかりませんでした。</div>' : '';
@@ -869,6 +888,34 @@ function coverageRowsHtml(d) {
     h += `<div class="small muted" style="margin-top:2px">レイヤー別は出せません（レイヤー情報が無いため）</div>`;
   }
   if (c.furnLen > 0) h += `<div class="small muted" style="margin-top:2px">家具の線：${m(c.furnLen)}（見積の説明には数えていません）</div>`;
+  return h;
+}
+
+/* 確認リストの塗りつぶしの答え合わせの行（js/magicfill.js が読み取り時に集めた
+ * p.drawing.magicFill を読むだけ。表示だけで、区画・部屋・見積には使わない）。
+ * 漏れ・小さいセル・中の点の失敗だけを要確認に出す（一致した部屋は件数だけ）。
+ * 古い保存（magicFill が無い）では出さない。場所へ飛ぶボタンは無い（部屋の
+ * 面そのものは区画の確認の行から飛べるため、ここでは数字の比べだけ出す） */
+function magicFillRowsHtml(d) {
+  const mf = (typeof magicFillFor === 'function' ? magicFillFor(d) : (d && d.magicFill)) || null;
+  if (!mf || !mf.counts) return '';
+  const c = mf.counts;
+  const a = v => `${Math.round((v || 0) * 100) / 100}㎡`;
+  const sheetName = si => {
+    const s = (mf.sheets || [])[si];
+    return (s && s.title) || `図 ${si + 1}`;
+  };
+  let h = `<div class="small" style="margin-top:6px">塗りつぶしの答え合わせ：<b>${c.regions}部屋</b>を測りました（面 ${c.seeded}面）<span class="muted"> 一致 ${c.match}・漏れ ${c.leak}・小さいセル ${c.small}・中の点の失敗 ${c.seedFail}面。KAKUの面の面積は変えていません（塗りつぶしは第二の意見です）</span></div>`;
+  /* 漏れ・小さいセルの領域（食い違いの大きい順。最大8件） */
+  const bad = (mf.regions || []).filter(r => r.status === 'leak' || r.status === 'small');
+  bad.slice(0, 8).forEach(r => {
+    const name = (r.names && r.names.length === 1) ? r.names[0] : (r.names && r.names.length > 1) ? r.names.join('・') : '名前なしの区画';
+    const why = r.status === 'leak' ? '壁が閉じていないため床全体に漏れている可能性があります' : '中の点が家具・ブースの小さいセルに入った可能性があります';
+    h += `<div class="small" style="margin-top:6px"><b>${esc(name)}</b>（${esc(sheetName(r.sheet))}）：塗りつぶし ${a(r.fillArea)} ／ KAKU ${a(r.faceArea)}（${r.ratio == null ? '—' : r.ratio + '倍'}）<span class="muted"> ${why}。面積はKAKUの数字のままです</span></div>`;
+  });
+  if (bad.length > 8) h += `<div class="small muted" style="margin-top:2px">ほか ${bad.length - 8}部屋も食い違っています</div>`;
+  if (c.seedFail > 0) h += `<div class="small muted" style="margin-top:6px">中の点が決まらなかった面が ${c.seedFail}面あります（線の上に載ったなど。測れなかっただけで、KAKUの面はそのままです）</div>`;
+  (mf.notes || []).forEach(n => { h += `<div class="small muted" style="margin-top:2px">${esc(n)}</div>`; });
   return h;
 }
 
@@ -1673,6 +1720,9 @@ function reviewBlock(p) {
   const scalePending = sc.state === 'unverified' || sc.state === 'mismatch';
   const remaining = q.remaining + (scalePending ? 1 : 0);
   const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), elecRows = elecRowsHtml(d), legendRows = legendRowsHtml(d), coverageRows = coverageRowsHtml(d), groupDiagRows = groupDiagRowsHtml(d);
+  /* 塗りつぶしの答え合わせ（sw.106）。typeof のガードは legendTypeRowsHtml と同じ理由
+   * （旧 tests が reviewBlock を抜き出して eval するため。古い保存では '' になる） */
+  const magicFillRows = typeof magicFillRowsHtml === 'function' ? magicFillRowsHtml(d) : '';
   /* 凡例・建具表の読み取り結果（設計3）。表の行の一覧と、読めなかった表。
    * typeof のガードは、旧 tests/review102.test.mjs・review103.test.mjs が
    * reviewBlock を抜き出して eval するため（legendTypeRowsHtml は渡されない。
@@ -1681,7 +1731,7 @@ function reviewBlock(p) {
   /* 仕上表の行は読めたが部屋に結び付けられなかった物（設計4。提案として部屋に付けず、
    * ここにだけ出す。表の場所へ飛ぶボタンは凡例の紐付けの行と同じ data-legendlink） */
   const finNote = (q.finUnmatched && q.finUnmatched.length) ? `<div class="small" style="margin-top:10px"><button class="btn sm" data-legendlink="${q.finUnmatched[0].legendIdx}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left"><span style="flex:1"><b>仕上表の行 ${q.finUnmatched.length}件が読めましたが、部屋に結び付けられませんでした</b><br><span class="muted">${esc(q.finUnmatched[0].why)}。仕上げは部屋ごとに選んでください。表の場所へ飛びます</span></span></button></div>` : '';
-  if (!remaining && !q.done.length && !(q.counts && q.counts.dropped) && !scaleRow && !hangRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows && !finNote && !legendTypeRows) return '';
+  if (!remaining && !q.done.length && !(q.counts && q.counts.dropped) && !scaleRow && !hangRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows && !finNote && !legendTypeRows && !magicFillRows) return '';
   const pill = st => st === 'check' ? '<span class="pill" style="border:1px solid var(--bad);color:var(--bad)">要確認</span>'
     : st === 'near' ? '<span class="pill warn">類似</span>' : '<span class="pill info">確定</span>';
   /* 型の表示（設計3）。型名があれば「型：名前」、型なしは赤文字で「型なし」。
@@ -1750,7 +1800,7 @@ function reviewBlock(p) {
   const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span>${dn.decision.auto ? `<span class="pill info">${dn.decision.auto === 'template' ? '型の伝播で自動' : '過去の判定で自動'}</span>` : ''}<span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" ${dn.keys ? `data-rv-keys="${dn.keys.join(',')}"` : `data-rv-key="${dn.key}"`}>取り消す</button></div>`).join('')}</div>` : '';
   return `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">確認</b>
     ${remaining ? `<span class="pill warn">残り ${remaining} 件</span>${moneyN > 0 && moneyN < remaining ? `<span class="pill">金額に直結 ${moneyN} 件</span>` : ''}<span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
-    ${scaleRow}${hangRows}${elecRows}${legendRows}${legendTypeRows}${finNote}${coverageRows}${groupDiagRows}${questionHtml}${pendingHtml}${pendingLine}${moneyHtml}${faceHtml}${droppedHtml}${doneHtml}</div>`;
+    ${scaleRow}${hangRows}${elecRows}${legendRows}${legendTypeRows}${finNote}${coverageRows}${magicFillRows}${groupDiagRows}${questionHtml}${pendingHtml}${pendingLine}${moneyHtml}${faceHtml}${droppedHtml}${doneHtml}</div>`;
 }
 
 function dimSummary(d) {
@@ -3033,6 +3083,13 @@ function stepRooms(ctx) {
             if (f2.xc !== undefined) delete f2.xc;
             const k2 = String(f2.i), r1 = O1[String(f1.i)]; if (r1 && r1.length) op2[k2] = r1; else delete op2[k2]; });
           p.drawing.v2 = { faces: P2.faces, open: op2, openDrop: drop, same, roles: res.roles || {}, single: res.single || 0, analysis: analyzeFrame({ segs: res.longSegs && res.longSegs.length ? res.longSegs : res.plan.segs, faces: P2.faces, texts: res.texts || [], fixtures: allFixtures, doors: res.doorList || [], shapes: true }) }; } catch (e2) { console.warn('探し直した区画の解析に失敗', e2); } }
+        /* 塗りつぶしの答え合わせ（js/magicfill.js・sw.106）：部屋の面積を線の
+         * 塗りつぶしでもう一度測り、KAKUの面の面積と比べる。表示だけ（区画・器具・
+         * 部屋・見積の数字には使わない）。読み込みの最後に置く（器具・ゾーン・補足区画・
+         * 判断の引き継ぎが全部済んでから。部屋の見分け roomJudge の結果で部屋面に絞る。
+         * 壁は表示ONの線（plan.segs。間引き解消済み）だけを使う。表示OFFグループの線は
+         * 幻の壁になるため使わない）。失敗しても読み込みは続ける */
+        if (cad) { try { p.drawing.magicFill = buildMagicFill(p.drawing); } catch (e2) { console.warn('塗りつぶしの答え合わせに失敗', e2); } }
         sel.clear(); touch(p); draw();
         toast(`区画を ${res.plan.faces.length} 個${cad ? `、器具を ${allFixtures.filter(x => x.t !== 'other').length} 個` : ''}見つけました`);
       } catch (err) {
