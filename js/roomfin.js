@@ -72,6 +72,17 @@ export function applyFin(p, rooms, fin, codes, tints) {
   });
   /* 部屋が1つも無くなった枠の行は消す（この画面で作った・部屋を外しただけの行） */
   p.lines = p.lines.filter(l => !(SLOTS.some(s => inSlot(l, s)) && Array.isArray(l.basis.rooms) && !l.basis.rooms.length));
+  /* 床の仕上げを選ぶと、その部屋に床の仕上げタグが付く（設計4）。
+   * タグは人の選択（出どころ 'human'・状態 'confirmed'）。床の仕上げを外したら
+   * タグも外す。タグの名前は選んだ品目の名前（品番はタグ名にはしない）。
+   * 仕上表から読んだ提案はここでは付けない（room.finishTag は人のタグだけ。
+   * 表の提案は表示の時に legendLinks から作るため、読み直しでリセットされる） */
+  const fF = fin['fF'] || '';
+  rooms.forEach(id => {
+    const r = p.rooms.find(x => x.id === id); if (!r) return;
+    if (fF) { const it = M.find(i => i.id === fF); if (it) r.finishTag = { name: it.name, src: 'human', state: 'confirmed' }; }
+    else if (r.finishTag && r.finishTag.src === 'human') delete r.finishTag;
+  });
 }
 
 let lastFin = null, lastCodes = null;

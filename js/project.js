@@ -32,7 +32,8 @@ import { sheetFixtureCounts } from './sheets.js';
 import { analyzeHangWalls } from './hangwall.js';
 import { detectOpenings } from './openings.js';
 import { countElectrical, ELEC_KIND_LABEL } from './eleccount.js';
-import { buildReviewQueue, fixtureState, typeCandidates, carryFixtureDecisions, carryOpenDecisions, fxFingerprint, furnFingerprint, openFingerprint, rejectedOpenFingerprints, withFxDecision, withFurnDecision, withFaceDecision, withOpenDecision, openDecision, fxDecision, furnDecision, faceDecision, rejectedFxKeys, CATEGORY_TYPE, matchPastVerdicts, pastFurnKey, symPreviewLabel } from './review.js';
+import { buildReviewQueue, fixtureState, typeCandidates, carryFixtureDecisions, carryOpenDecisions, fxFingerprint, furnFingerprint, openFingerprint, rejectedOpenFingerprints, withFxDecision, withFurnDecision, withFaceDecision, withOpenDecision, withFinDecision, openDecision, finDecision, fxDecision, furnDecision, faceDecision, rejectedFxKeys, CATEGORY_TYPE, matchPastVerdicts, pastFurnKey, symPreviewLabel } from './review.js';
+import { proposeTableTags, summarizeFinishTags, finishTagListHtml } from './finishtag.js';
 import { PAST_VERDICTS } from './pastverdicts.js';
 import { USES, DEF_LM, needCount, pitchFor, luxOf, wirePlan, cableQty, pip, polyD } from './lighting.js';
 /* iPhone・iPad では、選べるファイルの種類を絞ると .jww・.jwc・.dxf が灰色になって選べない（iPhone がこの拡張子を知らないため）。
@@ -187,6 +188,8 @@ function refresh(p, step) {
   });
   set('subtotal', yen(t.subtotal));
   set('linecount', String(p.lines.length));
+  /* 仕上げ別の床面積の一覧（設計4）。③工事の数量カードの下に出す。無い画面では何もしない */
+  set('fintags', finishTagBlockHtml(p, o));
 }
 
 /* ---------- ① 現場 ---------- */
@@ -1022,6 +1025,73 @@ function removeAdoptedOpenRun(d, c) {
   return fis;
 }
 
+/* 仕上げタグの判断の書き込み（設計4）。キー：タグ名。adopt はタグ名を t にも記録する
+ * （設計1「仕上げタグ1件ごとの判断。採用時はタグ名を記録する」）。
+ * act が adopt／reject／undo 以外の時は、何もしない */
+function finDecideWrite(review, name, act, now) {
+  if (act === 'adopt') return withFinDecision(review, name, { d: 'adopt', t: name, at: now });
+  if (act === 'reject') return withFinDecision(review, name, { d: 'reject', at: now });
+  if (act === 'undo') return withFinDecision(review, name, null);
+  return review;
+}
+
+/* 部屋の床の仕上げタグ（設計4）。仕上げの行（p.lines）があれば、その品目の名前がタグ。
+ * 行が無ければタグは無い（room.finishTag が残っていても、仕上げの行が無ければ
+ * 仕上げは外れた物と見る）。sw.103より前に選んだ仕上げも、行があるのでタグになる
+ * （付け直しは要らない。人のタグは、部屋の仕上げ選択そのものが案件に残るので、
+ * そこから付け直す）。品目がマスターに無くなった時は、部屋に覚えてあるタグの
+ * 名前があればそれを使う。名前が分からなければタグ無し */
+function effectiveFinishTag(p, room) {
+  if (!room) return null;
+  const f = currentFin(p, room.id);
+  if (f && f.fF) {
+    const it = masterItems().find(i => i.id === f.fF);
+    if (it) return { name: it.name, src: 'human', state: 'confirmed' };
+    if (room.finishTag && room.finishTag.src === 'human' && String(room.finishTag.name || '').trim()) return room.finishTag;
+    return null;
+  }
+  return null;
+}
+
+/* 仕上げタグの提案（設計4）：仕上表の行（drawing.legendLinks）から部屋への提案と、
+ * 結び付けられなかった行。人のタグがある部屋の提案は出さない（人の選択が勝つ）。
+ * 提案は表示の時にその場で作る（部屋には付けない）ため、読み直しで表が変われば
+ * 提案も変わる。判断（review.fin）は読み直しでリセットされる（引き継ぎは fin を移さない）。
+ * 戻り値：{ fin: [{ roomId, roomName, tagName, src, state, why, legendIdx, key, b, decision }],
+ *           unmatched: [{ text, why, legendIdx, table }] } */
+function finProposalsOf(p) {
+  const d = p.drawing; if (!d || !d.plan) return { fin: [], unmatched: [] };
+  const R = d.review || {};
+  const rooms = p.rooms || [];
+  const { proposals, unmatched } = proposeTableTags({ legendRows: (d.legendLinks && d.legendLinks.rows) || [], roomNames: rooms.map(r => ({ id: r.id, name: r.name })) });
+  const planFaces = d.plan.faces || [];
+  const bboxOf = room => {
+    const polys = (room.faces || []).map(i => planFaces.find(f => f.i === i)).filter(f => f && f.poly && f.poly.length >= 3).flatMap(f => f.poly);
+    if (!polys.length) return null;
+    return [Math.min(...polys.map(q => q[0])), Math.min(...polys.map(q => q[1])), Math.max(...polys.map(q => q[0])), Math.max(...polys.map(q => q[1]))];
+  };
+  const fin = proposals.filter(pr => {
+    const room = rooms.find(r => r.id === pr.roomId);
+    return room && !effectiveFinishTag(p, room);
+  }).map(pr => {
+    const room = rooms.find(r => r.id === pr.roomId);
+    return { ...pr, key: pr.tagName, b: room ? bboxOf(room) : null, decision: finDecision(R, pr.tagName) };
+  });
+  return { fin, unmatched };
+}
+
+/* 「仕上げ別の床面積」の一覧（設計4）。③工事の数量カードの下に出す。部屋が無ければ ''。
+ * 集計は js/finishtag.js の summarizeFinishTags（roomGeom の floor をそのまま使う）。
+ * 部屋のタグは effectiveFinishTag で仕上げの行から付ける（sw.103より前の仕上げも拾う） */
+function finishTagBlockHtml(p, o) {
+  if (!p.rooms || !p.rooms.length) return '';
+  const d = p.drawing || {};
+  const props = finProposalsOf(p);
+  const rooms = p.rooms.map(r => ({ ...r, finishTag: effectiveFinishTag(p, r) }));
+  const s = summarizeFinishTags({ rooms, geomOf: r => roomGeom(r, o), review: d.review || null, proposals: props.fin.map(f => ({ roomId: f.roomId, tagName: f.tagName, src: f.src, state: f.state })) });
+  return finishTagListHtml(s, finOpenTags, esc);
+}
+
 function reviewCtx(p) {
   const d = p.drawing; if (!d || !d.plan) return null;
   const S = symList(d), TF = typeFixMap(d), R = d.review || {};
@@ -1068,7 +1138,9 @@ function reviewCtx(p) {
       fi: r.fi, ty: r.ty, len: r.len, a: r.a, b: r.b, ev: r.ev, src: r.src,
       decision: fp ? openDecision(R, 'run:' + fp) : null, fp };
   });
-  return { fixtures, furn, faces, opens, openRuns, fixNames: FIX_NAMES, countableTypes: Object.keys(FIX_ITEMS) };
+  /* 仕上げタグの提案（設計4）。人のタグがある部屋の提案は出さない（人の選択が勝つ） */
+  const finProps = finProposalsOf(p);
+  return { fixtures, furn, faces, opens, openRuns, fin: finProps.fin, finUnmatched: finProps.unmatched, fixNames: FIX_NAMES, countableTypes: Object.keys(FIX_ITEMS) };
 }
 
 const rvqCache = new WeakMap();
@@ -1081,11 +1153,14 @@ function reviewQueueOf(p) {
    * した時に、キューを作り直すため。面ごとのランの件数と幅の合計） */
   const openSig = Object.keys(d.open || {}).sort((a, b) => a - b).map(fi => `${fi}:${(d.open[fi] || []).length}:${(d.open[fi] || []).reduce((s, r) => s + Math.round((r && r.len || 0) * 1000), 0)}`).join(';');
   const candSig = (d.openCand || []).length;
+  /* 仕上げタグの材料もキーの材料にする（部屋の名前・人のタグ・仕上表の行が変われば、
+   * 提案と集計が変わるため。判断（review.fin）は review の同一性で見る） */
+  const finSig = (p.rooms || []).map(r => `${r.id}|${r.name || ''}|${((effectiveFinishTag(p, r) || {}).name) || ''}`).join(';') + '|' + (((d.legendLinks && d.legendLinks.rows) || []).map(x => `${x.kind}|${x.text}`).join(';'));
   const c = rvqCache.get(d);
-  if (c && c.review === d.review && c.roomsSig === roomsSig && c.zsig === zsig && c.offSig === offSig && c.openSig === openSig && c.candSig === candSig && c.faces === d.plan.faces && c.poly === d.polyFaces && c.fx === d.fixtures) return c.q;
+  if (c && c.review === d.review && c.roomsSig === roomsSig && c.zsig === zsig && c.offSig === offSig && c.openSig === openSig && c.candSig === candSig && c.finSig === finSig && c.faces === d.plan.faces && c.poly === d.polyFaces && c.fx === d.fixtures) return c.q;
   const ctx = reviewCtx(p); if (!ctx) return null;
   const q = buildReviewQueue(ctx);
-  rvqCache.set(d, { review: d.review, roomsSig, zsig, offSig, openSig, candSig, faces: d.plan.faces, poly: d.polyFaces, fx: d.fixtures, q });
+  rvqCache.set(d, { review: d.review, roomsSig, zsig, offSig, openSig, candSig, finSig, faces: d.plan.faces, poly: d.polyFaces, fx: d.fixtures, q });
   return q;
 }
 
@@ -1232,6 +1307,8 @@ export function reviewSummaryOf(p) {
 
 /* 束ねの開閉（画面だけの状態。保存しない） */
 const rvOpenSigs = new Set();
+/* 仕上げ別の床面積の一覧で開いているタグ名（'__untagged' は「仕上げ未定」の行。保存しない） */
+const finOpenTags = new Set();
 
 function reviewBlock(p) {
   const d = p.drawing; if (!d || !d.plan) return '';
@@ -1240,13 +1317,17 @@ function reviewBlock(p) {
   const scalePending = sc.state === 'unverified' || sc.state === 'mismatch';
   const remaining = q.remaining + (scalePending ? 1 : 0);
   const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), elecRows = elecRowsHtml(d), legendRows = legendRowsHtml(d), coverageRows = coverageRowsHtml(d), groupDiagRows = groupDiagRowsHtml(d);
-  if (!remaining && !q.done.length && !(q.counts && q.counts.dropped) && !scaleRow && !hangRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows) return '';
+  /* 仕上表の行は読めたが部屋に結び付けられなかった物（設計4。提案として部屋に付けず、
+   * ここにだけ出す。表の場所へ飛ぶボタンは凡例の紐付けの行と同じ data-legendlink） */
+  const finNote = (q.finUnmatched && q.finUnmatched.length) ? `<div class="small" style="margin-top:10px"><button class="btn sm" data-legendlink="${q.finUnmatched[0].legendIdx}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left"><span style="flex:1"><b>仕上表の行 ${q.finUnmatched.length}件が読めましたが、部屋に結び付けられませんでした</b><br><span class="muted">${esc(q.finUnmatched[0].why)}。仕上げは部屋ごとに選んでください。表の場所へ飛びます</span></span></button></div>` : '';
+  if (!remaining && !q.done.length && !(q.counts && q.counts.dropped) && !scaleRow && !hangRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows && !finNote) return '';
   const pill = st => st === 'check' ? '<span class="pill" style="border:1px solid var(--bad);color:var(--bad)">要確認</span>'
     : st === 'near' ? '<span class="pill warn">類似</span>' : '<span class="pill info">確定</span>';
-  /* 開口には種類を変える画面（type ピッカー）は使わない。候補の ask のボタンが
-   * 種類そのもののため（開口の候補）と、控除ランに種類の選択肢が無いため（開口の控除） */
+  /* 仕上げタグの提案は「承認」「却下」だけ（種類を変える画面は無い。タグ名は表の行の物） */
   const acts = it => it.kind === 'face'
     ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="face" data-rv-key="${it.key}">部屋にする</button><button class="btn sm" data-rv-act="name" data-rv-kind="face" data-rv-key="${it.key}">名前を付ける</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="face" data-rv-key="${it.key}">区画ではない</button>`
+    : it.kind === 'fin'
+      ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="fin" data-rv-key="${esc(it.key)}">承認</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="fin" data-rv-key="${esc(it.key)}">却下</button>`
     : it.kind === 'openrun'
       ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="openrun" data-rv-key="${it.key}">採用</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="openrun" data-rv-key="${it.key}">却下</button>`
     : it.ask
@@ -1269,23 +1350,25 @@ function reviewBlock(p) {
           ? `${rw.items[0].ask.map(([tv, label]) => `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}" data-rv-t="${tv}">まとめて${label}</button>`).join('')}<button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`
           : rw.kind === 'openrun'
             ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="openrun" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="openrun" data-rv-keys="${keys}">まとめて却下</button>`
-            : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`}</span></div>
+            : rw.kind === 'fin'
+              ? `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="fin" data-rv-keys="${keys}">まとめて承認</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="fin" data-rv-keys="${keys}">まとめて却下</button>`
+              : `<button class="btn sm primary" data-rv-act="adopt" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて採用</button><button class="btn sm" data-rv-act="type" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">種類を変える</button><button class="btn sm ghost danger" data-rv-act="reject" data-rv-kind="${rw.kind}" data-rv-keys="${keys}">まとめて却下</button>`}</span></div>
       ${open ? rw.items.map(it => rowHtml(it, qmark)).join('') : ''}</div>`;
   };
   /* 行の振り分け（重複して出さない）：ask を持つ行は「質問」だけ、金額に直結する
-   * 行（器具・家具側の候補・開口の候補）は「承認待ちの提案」だけ、開口の控除ランは
+   * 行（器具・家具側の候補・開口の候補）と仕上げタグの提案は「承認待ちの提案」だけ、開口の控除ランは
    * 従来の「金額に直結する確認」だけ、区画は「区画の確認」だけに出す。並びそのものは
    * キュー側で元々この順なので、ここでは見出しと境目を付けるだけ（判定は変えない） */
   const kindOf = rw => rw.type === 'group' ? rw.kind : rw.item.kind;
   const hasAsk = rw => rw.type === 'group' ? !!(rw.items[0] && rw.items[0].ask) : !!(rw.item.ask);
   const rowCount = rw => rw.type === 'group' ? rw.items.length : 1;
   const questionRows = q.rows.filter(hasAsk);
-  const pendingRows = q.rows.filter(rw => !hasAsk(rw) && (kindOf(rw) === 'fx' || kindOf(rw) === 'furn' || kindOf(rw) === 'open'));
+  const pendingRows = q.rows.filter(rw => !hasAsk(rw) && (kindOf(rw) === 'fx' || kindOf(rw) === 'furn' || kindOf(rw) === 'open' || kindOf(rw) === 'fin'));
   const moneyRows = q.rows.filter(rw => !hasAsk(rw) && kindOf(rw) === 'openrun');
   const faceRows = q.rows.filter(rw => kindOf(rw) === 'face');
-  /* 承認待ちの件数：未判断の器具・家具側の候補・開口の候補の件数（質問の行も含む。
+  /* 承認待ちの件数：未判断の器具・家具側の候補・開口の候補・仕上げタグの提案の件数（質問の行も含む。
    * 開口の控除ランは数えない：控除ランは今も壁面積から引いているため） */
-  const pendingN = q.rows.reduce((s, rw) => { const k = kindOf(rw); return (k === 'fx' || k === 'furn' || k === 'open') ? s + rowCount(rw) : s; }, 0);
+  const pendingN = q.rows.reduce((s, rw) => { const k = kindOf(rw); return (k === 'fx' || k === 'furn' || k === 'open' || k === 'fin') ? s + rowCount(rw) : s; }, 0);
   const questionHtml = questionRows.length ? `<div class="small" style="margin-top:10px"><b>質問</b> <span class="muted">種類を決めると見積の数に反映されます。分からなければ答えずに残してください</span></div>${questionRows.map(rw => rowStr(rw, true)).join('')}` : '';
   const pendingHtml = pendingRows.length ? `<div class="small" style="margin-top:10px"><b>承認待ちの提案</b> <span class="muted">まだ金額に含めていません</span></div>${pendingRows.map(rw => rowStr(rw)).join('')}` : '';
   const pendingLine = pendingN > 0 ? `<div class="small" style="margin-top:6px">承認待ち ${pendingN}件（金額に含めていません）</div>` : '';
@@ -1297,7 +1380,7 @@ function reviewBlock(p) {
   const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span>${dn.decision.auto ? `<span class="pill info">${dn.decision.auto === 'template' ? '型の伝播で自動' : '過去の判定で自動'}</span>` : ''}<span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" data-rv-key="${dn.key}">取り消す</button></div>`).join('')}</div>` : '';
   return `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">確認</b>
     ${remaining ? `<span class="pill warn">残り ${remaining} 件</span>${moneyN > 0 && moneyN < remaining ? `<span class="pill">金額に直結 ${moneyN} 件</span>` : ''}<span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
-    ${scaleRow}${hangRows}${elecRows}${legendRows}${coverageRows}${groupDiagRows}${questionHtml}${pendingHtml}${pendingLine}${moneyHtml}${faceHtml}${droppedHtml}${doneHtml}</div>`;
+    ${scaleRow}${hangRows}${elecRows}${legendRows}${finNote}${coverageRows}${groupDiagRows}${questionHtml}${pendingHtml}${pendingLine}${moneyHtml}${faceHtml}${droppedHtml}${doneHtml}</div>`;
 }
 
 function dimSummary(d) {
@@ -2716,6 +2799,12 @@ function stepRooms(ctx) {
       }
       return;
     }
+    /* 仕上げタグ（設計4）。キーはタグ名。判断の書き込みは finDecideWrite に寄せる。
+     * 承認・却下・取り消しとも、仕上げ別の床面積の集計にだけ効く（金額は動かない） */
+    if (kind === 'fin') {
+      keys.forEach(name => { d.review = finDecideWrite(d.review, name, act, now); });
+      touch(p); draw(); return;
+    }
     /* 区画 */
     if (act === 'reject') {
       keys.forEach(i => { const f = judgeFacesOf(d).find(q => String(q.i) === String(i)); if (!f) return;
@@ -2780,14 +2869,14 @@ function stepRooms(ctx) {
     if (rvb) { const act = rvb.dataset.rvAct, kind = rvb.dataset.rvKind;
       if (act === 'expand') { const sig = rvb.dataset.rvSig; if (rvOpenSigs.has(sig)) rvOpenSigs.delete(sig); else rvOpenSigs.add(sig);
         const rvBox = body.querySelector('#dwgReview'); if (rvBox) rvBox.innerHTML = reviewBlock(p); return; }
-      const keys = rvb.dataset.rvKeys ? rvb.dataset.rvKeys.split(',').map(s => (kind === 'face' ? s : +s)) : [kind === 'face' ? rvb.dataset.rvKey : +rvb.dataset.rvKey];
+      const keys = rvb.dataset.rvKeys ? rvb.dataset.rvKeys.split(',').map(s => (kind === 'face' || kind === 'fin' ? s : +s)) : [kind === 'face' || kind === 'fin' ? rvb.dataset.rvKey : +rvb.dataset.rvKey];
       if (act === 'zoom') { const ctx = reviewCtx(p); if (!ctx) return;
         /* 開口の候補は中心に1.5mの余白、控除ランは両端の箱に0.6mの余白で飛ぶ */
         if (kind === 'open') { const o = (ctx.opens || []).find(q => q.idx === keys[0]);
           if (o && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([o.cx - 1.5, o.cy - 1.5, o.cx + 1.5, o.cy + 1.5]); } return; }
         if (kind === 'openrun') { const r = (ctx.openRuns || [])[keys[0]];
           if (r && r.a && r.b && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([Math.min(r.a[0], r.b[0]) - 0.6, Math.min(r.a[1], r.b[1]) - 0.6, Math.max(r.a[0], r.b[0]) + 0.6, Math.max(r.a[1], r.b[1]) + 0.6]); } return; }
-        const en = kind === 'fx' ? ctx.fixtures.find(q => q.k === keys[0]) : kind === 'furn' ? ctx.furn.find(q => q.j === keys[0]) : ctx.faces.find(q => String(q.i) === String(keys[0]));
+        const en = kind === 'fx' ? ctx.fixtures.find(q => q.k === keys[0]) : kind === 'furn' ? ctx.furn.find(q => q.j === keys[0]) : kind === 'fin' ? (ctx.fin || []).find(q => q.key === keys[0]) : ctx.faces.find(q => String(q.i) === String(keys[0]));
         if (en && en.b && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); const pd = 0.6; view.zoomTo([en.b[0] - pd, en.b[1] - pd, en.b[2] + pd, en.b[3] + pd]); } return; }
       if (act === 'name') { openRvFaceName(keys[0]); return; }
       if (act === 'type') { openRvTypePicker(kind, keys); return; }
@@ -3223,6 +3312,7 @@ function stepLines(ctx) {
       <div class="addbar" style="margin-bottom:12px"><button class="btn primary" data-act="pick">${icon('list')}一覧から選ぶ</button><button class="btn" data-act="free">${icon('plus')}自由に入れる</button>
         <span class="spacer"></span><span class="pill">行 <b data-out="linecount"></b></span><span class="pill acc">小計 <b data-out="subtotal"></b></span></div>
       <div class="lines">${p.lines.map(l => lineCard(l, p.rooms, p.lines)).join('') || `<div class="card empty"><b>まだ工事の品目がありません</b>「一覧から選ぶ」で、床・壁・天井の仕上げや解体などを選んでください。</div>`}</div>
+      <div data-out="fintags"></div>
       ${p.lines.length > 3 ? `<div class="addbar" style="margin-top:12px"><button class="btn primary" data-act="pick">${icon('list')}一覧から選ぶ</button><button class="btn" data-act="free">${icon('plus')}自由に入れる</button></div>` : ''}`;
     refresh();
   };
@@ -3258,6 +3348,12 @@ function stepLines(ctx) {
     }
   });
   body.addEventListener('click', e => {
+    /* 仕上げ別の床面積の一覧（設計4）：タグの行で部屋の一覧を開く・閉じる。
+     * 部屋の行は②部屋へ飛んで、その部屋のカードまでスクロールする */
+    const ft = e.target.closest('[data-ftag]');
+    if (ft) { const t = ft.dataset.ftag; if (finOpenTags.has(t)) finOpenTags.delete(t); else finOpenTags.add(t); draw(); return; }
+    const fr = e.target.closest('[data-froom]');
+    if (fr) { lastFocus.id = fr.dataset.froom; go('#/p/' + encodeURIComponent(p.id) + '/2'); return; }
     const sb = e.target.closest('[data-sys]');
     if (sb) {
       const l = p.lines.find(x => x.id === sb.closest('[data-line]').dataset.line);

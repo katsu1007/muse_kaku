@@ -429,9 +429,11 @@ function faceReason(f) {
  *   faces:    [{ i, supp, judge, why, area, name, decision, off, inRoom }],
  *   opens:    [{ idx, kind: 'window'|'door'|'gap'|'overlay', cx, cy, len, a, b, ev, why, decision, fp }],
  *   openRuns: [{ fi, ty, len, a, b, ev, src, decision, fp }],
+ *   fin:      [{ tagName, roomId, roomName, src: 'table', state: 'near', why, legendIdx, key, b, decision }],
+ *   finUnmatched: [{ text, why, legendIdx, table }],
  *   fixNames: { type: 表示名 }, countableTypes: [明細に効く種類] }
  * 戻り値: { rows, remaining, done, tiers: { money, later, questions },
- *   counts: { fx, furn, face, dropped, questions } }
+ *   counts: { fx, furn, face, fin, dropped, questions }, finUnmatched: [...] }
  *   rows: [{ type:'item', item } | { type:'group', ... }]（並び順どおり）
  *   item: { kind, key, state, title, reason, counter, b, area, sig, decision, money }
  *   remaining: 未判断の件数（行数ではなく件数。束ねの中身も数える）
@@ -539,6 +541,26 @@ export function buildReviewQueue(ctx) {
       sig: ['openrun', r.ty || '', r.src || '', len10(r.len)].join('|'),
     });
   }
+  /* 仕上げタグの提案（設計4・js/finishtag.js の proposeTableTags 由来）。
+   * 承認されるまで、仕上げ別の床面積の合計には入らない。金額には効かない
+   * （money: false）。同じタグ名の判断済みは1つにまとめる */
+  const seenFinDone = new Set();
+  for (const f of (ctx && ctx.fin) || []) {
+    const title = `仕上げの提案「${f.tagName}」（${f.roomName || '部屋'}）`;
+    if (f.decision) {
+      if (seenFinDone.has(f.tagName)) continue;
+      seenFinDone.add(f.tagName);
+      done.push({ kind: 'fin', key: f.tagName, state: f.state, decision: f.decision, title });
+      continue;
+    }
+    items.push({
+      kind: 'fin', key: f.tagName, state: f.state, b: f.b || null, money: false, countable: false,
+      title,
+      reason: f.why || '',
+      counter: '承認されるまで、仕上げ別の床面積の合計には入りません',
+      sig: ['fin', f.tagName, f.roomName || ''].join('|'),
+    });
+  }
   /* 並び：質問（ask あり）を先に → 金額に直結する物 → 区画は最後。
    * 質問・金額の中では既存の並び（要確認→類似・明細に効く物から、器具を先に・
    * 候補を後に）を保つ。区画は従来どおり状態順・広い順 */
@@ -564,17 +586,21 @@ export function buildReviewQueue(ctx) {
     remaining: ordered.length,
     done,
     /* 金額への効き方での内訳（未判断の件数）：money は器具・家具側の候補・開口
-     * （採用・却下が明細の数を動かす）、later は区画（部屋にしない限り
+     * （採用・却下が明細の数を動かす）。仕上げタグの提案は金額に効かないので
+     * money には数えない。later は区画（部屋にしない限り
      * 見積は動かないので後回しにできる）、questions は ask を持つ未判断の行
      * （質問として先に並ぶ物）。並びは元々お金の効く順なので、これは表示の
      * グループ分けと件数の併記にだけ使う */
-    tiers: { money: fxItems.length, later: faceItems.length, questions },
+    tiers: { money: fxItems.filter(i => i.kind !== 'fin').length, later: faceItems.length, questions },
     counts: {
       fx: fxItems.filter(i => i.kind === 'fx').length,
       furn: fxItems.filter(i => i.kind === 'furn').length,
       face: faceItems.length,
+      fin: fxItems.filter(i => i.kind === 'fin').length,
       dropped,
       questions,
     },
+    /* 仕上表の行のうち、部屋に結び付けられなかった物（reviewBlock の注記の行で使う） */
+    finUnmatched: (ctx && ctx.finUnmatched) || [],
   };
 }
