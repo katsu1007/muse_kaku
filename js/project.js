@@ -26,6 +26,7 @@ import { extractDxfDims, checkDimensions, dimCheckFor } from './dxf-dims.js';
 import { estimateSymScale, symScaleFor, scaleCheck, scaleTargetFor, userCoef, scaleGeomBy } from './symscale.js';
 import { buildDrawInfo } from './drawinfo.js';
 import { linkLegend } from './legendlink.js';
+import { buildGroupDiag, aggregateGroupStatsByGlay } from './groupdiag.js';
 import { correctFixtureTypes } from './typefix.js';
 import { sheetFixtureCounts } from './sheets.js';
 import { analyzeHangWalls } from './hangwall.js';
@@ -753,7 +754,7 @@ function infoBlock(d) {
   }
   const tableLine = (typeof info.tables === 'number')
     ? `<div class="small" style="margin-top:2px">表 ${info.tables}件</div>` : '';
-  return `<div class="small" style="margin-top:6px">図面情報（${esc(kind)}・線 ${info.segCount}本・面 ${info.faceCount}件・器具 ${info.fixtureCount}件・家具 ${info.furnCount}件）</div>${layerLine}${textLine}${dimLine}${scaleLine}${tableLine}`;
+  return `<div class="small" style="margin-top:6px">図面情報（${esc(kind)}・線 ${info.segCount}本・面 ${info.faceCount}件・器具 ${info.fixtureCount}件・家具 ${info.furnCount}件）</div>${layerLine}${textLine}${dimLine}${scaleLine}${tableLine}${groupDiagInfoLine(d)}`;
 }
 /* 縮尺・換算係数の検証（js/symscale.js の scaleCheck）の表示と、要確認リスト。
  * 寸法の答え合わせの行（dimSummary の check）と二重に出さないよう、寸法で状態が
@@ -874,6 +875,49 @@ function coverageRowsHtml(d) {
   }
   if (c.furnLen > 0) h += `<div class="small muted" style="margin-top:2px">家具の線：${m(c.furnLen)}（見積の説明には数えていません）</div>`;
   return h;
+}
+
+/* 取り込み時の診断表示（js/groupdiag.js）の行：表示OFFのグループの通知と、
+ * 読み込み時に起きた問題。表示だけ（場所へ飛ぶボタンは無い。OFFグループの
+ * 中身は図面に表示されないため）。古い保存（groupDiag が無い）では出さない。
+ * OFFグループが無く、問題も無ければ出さない */
+function groupDiagRowsHtml(d) {
+  const G = (d && d.groupDiag) || null;
+  if (!G) return '';
+  const off = Array.isArray(G.offGroups) ? G.offGroups : [];
+  const diags = Array.isArray(G.diagnostics) ? G.diagnostics : [];
+  if (!off.length && !diags.length) return '';
+  let h = '';
+  off.forEach(o => {
+    const parts = [];
+    if (o.roomNameCount) parts.push(`部屋名らしい文字 ${o.roomNameCount}種${(o.roomNames && o.roomNames.length) ? `（${o.roomNames.map(esc).join('・')}${o.roomNameCount > o.roomNames.length ? ` ほか${o.roomNameCount - o.roomNames.length}種` : ''}）` : ''}`);
+    if (o.tableLabel) parts.push(o.tableLabel);
+    if (o.furnCount) parts.push(`家具らしい文字 ${o.furnCount}種`);
+    const texts = (o.textCount !== null && o.textCount !== undefined) ? `${o.textCount}文字` : `線 ${o.segCount}本`;
+    h += `<div class="small" style="margin-top:6px">表示OFFのグループに${texts}があります${parts.length ? `<span class="muted">（${parts.join('・')}。表示OFFのため読み取りには使っていません。名前の自動付与はしません）</span>` : ''}</div>`;
+    if (o.segCount) h += `<div class="small muted" style="margin-top:2px">線 ${o.segCount}本（${o.segLen}m）も隠れています</div>`;
+    if (o.geomCount) h += `<div class="small muted" style="margin-top:2px">図形 ${o.geomCount}件（線・円・円弧）も隠れています</div>`;
+  });
+  diags.forEach(msg => {
+    h += `<div class="small" style="margin-top:6px">読み込み時の問題：${esc(msg)}<span class="muted">（読み込みは続けています）</span></div>`;
+  });
+  return h;
+}
+
+/* 図面情報セクションの表示OFFグループの行（groupDiagRowsHtml と同じ材料）。
+ * infoBlock から呼ぶ。OFFグループも問題も無ければ '' */
+function groupDiagInfoLine(d) {
+  const G = (d && d.groupDiag) || null;
+  if (!G) return '';
+  const off = Array.isArray(G.offGroups) ? G.offGroups : [];
+  const diags = Array.isArray(G.diagnostics) ? G.diagnostics : [];
+  if (!off.length && !diags.length) return '';
+  const bits = [];
+  off.forEach(o => {
+    bits.push(`表示OFFのグループ ${((o.textCount !== null && o.textCount !== undefined) ? `${o.textCount}文字` : `線${o.segCount}本`)}${o.roomNameCount ? `・部屋名${o.roomNameCount}種` : ''}${o.geomCount ? `・図形${o.geomCount}件` : ''}`);
+  });
+  if (diags.length) bits.push(`読み込み時の問題 ${diags.length}件`);
+  return `<div class="small" style="margin-top:2px">${esc(bits.join('／'))}</div>`;
 }
 
 /* ---------- 確認の流れ（採用フロー・js/review.js） ----------
@@ -1083,8 +1127,8 @@ function reviewBlock(p) {
   const sc = scaleCheck(d);
   const scalePending = sc.state === 'unverified' || sc.state === 'mismatch';
   const remaining = q.remaining + (scalePending ? 1 : 0);
-  const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), openRows = openCandRowsHtml(d), elecRows = elecRowsHtml(d), legendRows = legendRowsHtml(d), coverageRows = coverageRowsHtml(d);
-  if (!remaining && !q.done.length && !scaleRow && !hangRows && !openRows && !elecRows && !legendRows && !coverageRows) return '';
+  const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), openRows = openCandRowsHtml(d), elecRows = elecRowsHtml(d), legendRows = legendRowsHtml(d), coverageRows = coverageRowsHtml(d), groupDiagRows = groupDiagRowsHtml(d);
+  if (!remaining && !q.done.length && !scaleRow && !hangRows && !openRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows) return '';
   const pill = st => st === 'check' ? '<span class="pill" style="border:1px solid var(--bad);color:var(--bad)">要確認</span>'
     : st === 'near' ? '<span class="pill warn">類似</span>' : '<span class="pill info">確定</span>';
   const acts = it => it.kind === 'face'
@@ -1121,7 +1165,7 @@ function reviewBlock(p) {
   const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span>${dn.decision.auto ? `<span class="pill info">${dn.decision.auto === 'template' ? '型の伝播で自動' : '過去の判定で自動'}</span>` : ''}<span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" data-rv-key="${dn.key}">取り消す</button></div>`).join('')}</div>` : '';
   return `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">確認</b>
     ${remaining ? `<span class="pill warn">残り ${remaining} 件</span>${moneyN > 0 && moneyN < remaining ? `<span class="pill">金額に直結 ${moneyN} 件</span>` : ''}<span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
-    ${scaleRow}${hangRows}${openRows}${elecRows}${legendRows}${coverageRows}${moneyHtml}${faceHtml}${doneHtml}</div>`;
+    ${scaleRow}${hangRows}${openRows}${elecRows}${legendRows}${coverageRows}${groupDiagRows}${moneyHtml}${faceHtml}${doneHtml}</div>`;
 }
 
 function dimSummary(d) {
@@ -2119,8 +2163,12 @@ function stepRooms(ctx) {
             try { const A1 = analyzeFrame({ segs: out.longSegs && out.longSegs.length ? out.longSegs : out.plan.segs, faces: out.plan.faces, texts: out.texts || [], fixtures: out.fixtures || [], doors: out.doorList || [] });
               const g = groupRoles({ segs: raw.segs, groups: raw.groups, texts: out.texts || [], regions: A1.regions });
               out.roles = {}; Object.keys(g.off).forEach(i => { const r = g.off[i], o = g.stats.find(x => x.gi === +i); out.roles[r] = (out.roles[r] || 0) + (o ? o.n : 0); });
+              /* 取り込み時の診断表示（js/groupdiag.js）の材料：グループ別の線の集計を
+               * glay 単位に合算して覚えるだけ（読み取りは変えない）。RG.groups は
+               * レイヤ単位のグループのため、glay 別の通知には合算が必要 */
+              out.groupStatsByGlay = aggregateGroupStatsByGlay(raw.groups, g.stats);
               return Object.keys(g.off).map(Number);
-            } catch (e2) { console.warn('線の役割を見分けられませんでした', e2); return []; } } });
+            } catch (e2) { console.warn('線の役割を見分けられませんでした', e2); if (out) { out.diag = [...(out.diag || []), '線の役割の見分けに失敗']; } return []; } } });
           orderFacesOf(res.plan); res.plan.order = 2;
         } else res = await importDrawing(files);
         if (!res.plan || !res.plan.faces.length) { const msg = res.message || '部屋の区画が見つかりませんでした'; if (st) st.textContent = msg;
@@ -2205,6 +2253,14 @@ function stepRooms(ctx) {
         /* 線の説明の割合（js/coverage.js）：報告だけ。区画・器具・部屋・見積の数字は変えない。
          * 線プールは間引き前の全線（res.allSegs。無ければ plan.segs）、レイヤーは res.allSegLayers */
         if (cad) { try { p.drawing.coverage = computeCoverage({ segs: (res.allSegs && res.allSegs.length) ? res.allSegs : (res.plan.segs || []), layers: res.allSegLayers || null, faces: res.plan.faces || [], zones: p.drawing.zones || [], fixtures: allFixtures, furn: p.drawing.furn || [], doors: res.doorList || [], open: p.drawing.open || {}, texts: res.texts || [], dims, dimCheck, analysis: p.drawing.analysis || null }); } catch (e2) { console.warn('線の説明の割合に失敗', e2); } }
+        /* 取り込み時の診断表示（js/groupdiag.js）：表示OFFのグループの通知と、
+         * 読み込み時に起きた問題。報告だけ。区画・器具・部屋・見積の数字は変えない。
+         * 材料は legacy.js の jwwRead 取り出し（res.glayDiag：glay 別のグループと
+         * OFFグループの文字・正確な件数）と regroup の時に覚えた線の集計
+         * （res.groupStatsByGlay：RG.groups 単位の集計を glay 別に合算）・
+         * 読み込み時の問題（res.diag）。res.texts（表示ONの文字）は g が無いため
+         * グループ別の文字数には入らない */
+        if (cad) { try { p.drawing.groupDiag = buildGroupDiag({ fileType: /\.dxf$/i.test(cad.name) ? 'dxf' : 'jww', groups: (res.glayDiag && res.glayDiag.groups) || null, groupStats: res.groupStatsByGlay || null, texts: [...(res.texts || []), ...((res.glayDiag && res.glayDiag.texts) || [])], counts: (res.glayDiag && res.glayDiag.counts) || null, geomCounts: (res.glayDiag && res.glayDiag.geom) || null, diagnostics: res.diag || [] }); } catch (e2) { console.warn('グループ診断に失敗', e2); } }
         /* 補足区画：区画として拾えなかった床を、自前の輪郭化（js/polygonize.js）で線そのものから作る。
          * エンジンの区画と重なる物は作らない（エンジン優先）。表示と部屋の見分けだけに使い、部屋・ゾーン・見積には入れない。
          * 表・仕上げ表のラベル帯の中の輪は、表の検出（detectTableAreas）と解析の領域（table/title）を使って最初から作らない */

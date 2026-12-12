@@ -164,9 +164,13 @@ test('手入力の時はsource=user', () => {
 const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../js/project.js'), 'utf8');
 const m = src.match(/function infoBlock\(d\) \{[\s\S]*?\n\}/);
 assert(m, 'infoBlock の原文が見つからない');
+/* infoBlock は表示OFFグループの行を groupDiagInfoLine に任せているため、
+ * 抜き出しの評価スコープに groupDiagInfoLine も一緒に入れる */
+const mG = src.match(/function groupDiagInfoLine\(d\) \{[\s\S]*?\n\}/);
+assert(mG, 'groupDiagInfoLine の原文が見つからない');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmtFactor = v => String(Number(v.toPrecision(3)));
-const infoBlock = new Function('esc', 'fmtFactor', `${m[0]}; return infoBlock;`)(esc, fmtFactor);
+const infoBlock = new Function('esc', 'fmtFactor', `${mG[0]}; ${m[0]}; return infoBlock;`)(esc, fmtFactor);
 
 test('infoBlock：drawInfoが無ければ空文字（古い保存では出さない）', () => {
   assert.equal(infoBlock({}), '');
@@ -196,4 +200,11 @@ test('infoBlock：symbols由来は「推定」と出し、寸法の答え合わ�
   const h = infoBlock({ drawInfo: buildDrawInfo({ ...base, symScale: { factor: 2, source: 'symbols', n: 6, spread: 0.01 } }) });
   assert.ok(h.includes('便器6件の大きさから推定'));
   assert.ok(!h.includes('寸法6件で照合'));
+});
+
+test('infoBlock：groupDiagがあれば表示OFFグループの行を出す。無ければ出さない', () => {
+  const h = infoBlock({ drawInfo: buildDrawInfo(base), groupDiag: { offGroups: [{ gi: 1, layer: '0-1', textCount: 327, segCount: 693, segLen: 100, roomNames: ['社長室', '総務部'], roomNameCount: 14, tableLabel: '収納量表', tableHints: [], furnNames: [], furnCount: 8 }], diagnostics: [], notes: [] } });
+  assert.ok(h.includes('表示OFFのグループ 327文字・部屋名14種'));
+  const h2 = infoBlock({ drawInfo: buildDrawInfo(base) });
+  assert.ok(!h2.includes('表示OFFのグループ'));
 });

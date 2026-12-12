@@ -62,6 +62,9 @@ export async function readWithFixtures(file, opt = {}) {
         Object.keys(O).forEach(k=>{open[k]=O[k].map(r=>({ty:r.ty,len:Math.round(r.len*100)/100,a:r.a.map(q),b:r.b.map(q),n:r.n.map(q)}))})}
       return JSON.stringify({plan,fixtures,open,doors:F&&F.doors?F.doors.length:0,doorList:(F&&F.doors||[]).filter(d=>d&&d.c).map(d=>({c:d.c.map(q),m:(d.m||d.c).map(q),r:+d.r||0.8})),fixG:F&&F.g||'',fixGd:F&&F.gd||''})})()`);
     const out = JSON.parse(R);
+    /* 取り込み時の診断表示（js/groupdiag.js）の材料：読み込みの各段階で起きた
+     * 問題を短い文で集める（表示だけ。健康な図面では空のまま）。 */
+    out.diag = [];
     /* 画面に出す線：読み取りの部品は線が9,000本を超えると「何本かおきに1本」に間引いて渡してくる（壁が途切れて見える・タップできない）。
      * 読み取りに使った線を全部もらって入れ替える。開口（扉の無い開口）の計算は前のKAKUの中で今まで通り間引いた線のまま行うので、数字は変わらない */
     try {
@@ -75,7 +78,7 @@ export async function readWithFixtures(file, opt = {}) {
     try {
       const E = W.document.getElementById('engineFrame').contentWindow;
       out.texts = JSON.parse(E.eval(`JSON.stringify((RG.texts||[]).map(t=>{const M=rgM(),p=KAKU_rerot([t.x*M,t.y*M],M);return{t:String(t.t||'').trim(),x:Math.round(p[0]*1000)/1000,y:Math.round(p[1]*1000)/1000}}).filter(t=>t.t).slice(0,4000))`));
-    } catch (e) { out.texts = []; }
+    } catch (e) { out.texts = []; out.diag.push('文字の取り出しに失敗'); }
     /* 図面の長い縦・横の線（1m以上。図枠を探すのに使う）。画面に出す線（plan.segs）は数が多い図面では間引いてあるので、間引く前の線から取る */
     try {
       const E = W.document.getElementById('engineFrame').contentWindow;
@@ -94,7 +97,36 @@ export async function readWithFixtures(file, opt = {}) {
       const E = W.document.getElementById('engineFrame').contentWindow;
       const allSL = JSON.parse(E.eval(`(()=>{if(!RG||!RG.segs)return'null';const M=rgM(),q=v=>Math.round(v*1000)/1000,o=[],ly=[];RG.segs.forEach((s,i)=>{if(RG.autoHatch&&RG.hatch&&RG.hatch.has(i))return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);o.push([q(a[0]),q(a[1]),q(b[0]),q(b[1])]);ly.push(String(s[0]||''))});return JSON.stringify({segs:o,layers:ly})})()`));
       if (allSL && Array.isArray(allSL.segs) && allSL.segs.length && allSL.segs.length <= 150000) { out.allSegs = allSL.segs; if (Array.isArray(allSL.layers) && allSL.layers.length === allSL.segs.length) out.allSegLayers = allSL.layers; }
-    } catch (e) { console.warn('器具の形の材料を取れませんでした', e); }
+    } catch (e) { console.warn('器具の形の材料を取れませんでした', e); out.diag.push('全線の取り出しに失敗'); }
+    /* 表示OFFのグループの文字（js/groupdiag.js）の材料：JWWのレイヤグループ
+     * （glay）ごとに、表示OFF（J.gst===0）の物の文字を数える。エンジンの
+     * RG.texts には表示ONの物の文字しか無いため（sample10は448件＝group0だけ）、
+     * OFFの文字はエンジンの jwwRead でファイルそのものから数える（ezjww相当の
+     * 信号を KAKU 自身の読み取りで取る。ezjwwのバンドルはしない）。
+     * ブロックの中身は親のグループを引き継ぐ（KE_parseJWW の walk と同じ）。
+     * DXFにはグループが無いので JWW だけ。取れなくても読み込みは続ける。
+     * texts は4000件で切るが、counts は切る前の正確な件数（表示の件数用）。
+     * geom は OFFグループの図形の件数（sen＝線・enko＝円・円弧。ブロックの中身も
+     * 親のグループで数える。RG.segs には OFFグループの線が入らないため、線の本数は
+     * groupStats では取れず、ここで数える。sample10 group1は705件） */
+    out.glayDiag = null;
+    if (!/\.dxf$/i.test(file.name || '')) {
+      try {
+        const E2 = W.document.getElementById('engineFrame').contentWindow;
+        E2.__kxBuf = await file.arrayBuffer();
+        const gd = JSON.parse(E2.eval(`(()=>{const J=jwwRead(window.__kxBuf);if(!J||!J.items)return null;
+          const names=(J.glayName||[]),st=(J.gst||[]),lists={};(J.lists||[]).forEach(l=>{lists[l.num]=l});
+          const texts=[],counts={},geom={};let maxG=names.length-1;
+          const walk=(arr,gIn,depth)=>arr.forEach(o=>{const g=gIn!=null?gIn:(o.glay||0);if(g>maxG)maxG=g;
+            if(o.t==='moji'&&o.s&&String(o.s).trim()&&st[g]===0){counts[g]=(counts[g]||0)+1;if(texts.length<4000)texts.push({t:String(o.s).trim(),g})}
+            if((o.t==='sen'||o.t==='enko')&&st[g]===0){geom[g]=(geom[g]||0)+1}
+            if(o.t==='block'&&depth<8){const L=lists[o.num];if(L)walk(L.items||[],g,depth+1)}});
+          walk(J.items||[],null,0);
+          const groups=[];for(let i=0;i<=maxG;i++)groups.push({layer:String(names[i]||('グループ-'+(i+1))),on:st[i]!==0});
+          return JSON.stringify({groups,texts,counts,geom})})()`));
+        if (gd && Array.isArray(gd.groups)) out.glayDiag = gd;
+      } catch (e) { console.warn('表示OFFグループの文字を取れませんでした', e); out.glayDiag = null; }
+    }
     /* 電気の拾いの材料：レイヤー名つきの線（電気系レイヤーの物だけ）と、全レイヤーの本数・長さ・外形。
      * 読み取りには使わない（js/eleccount.js が、電気の図だと分かった面の中でだけ数える）。
      * 線そのものは案件に覚えず、数えた結果（drawing.elec）だけを覚える。
@@ -107,7 +139,7 @@ export async function readWithFixtures(file, opt = {}) {
           if(RE.test(ly)&&o.length<60000)o.push([ly,q(a[0]),q(a[1]),q(b[0]),q(b[1])])});
         return JSON.stringify({stats:Object.entries(st).map(([layer,v])=>({layer,n:v.n,len:Math.round(v.len*100)/100,box:[q(v.x0),q(v.y0),q(v.x1),q(v.y1)]})),segs:o})})()`));
       if (lyr) out.lyr = lyr;
-    } catch (e) { console.warn('電気の材料を取れませんでした', e); }
+    } catch (e) { console.warn('電気の材料を取れませんでした', e); out.diag.push('レイヤー集計の取り出しに失敗'); }
     /* 器具の救済の材料：壁のレイヤー（長い直線が長さの6割以上）なのに扉の円弧もあるレイヤーは、壁も器具も同じレイヤーに描く図面の物。
      * 読み取り（KF_build）は壁のレイヤーを丸ごと外すので、そのレイヤーの器具が消えてしまう。ここでは材料（そのレイヤーの図形と
      * レイヤーの役割）だけをもらって、器具の判定はアプリ側（js/fixrescue.js）に任せる。取れなくても読み込みは続ける */
@@ -161,7 +193,7 @@ export async function readWithFixtures(file, opt = {}) {
       }catch(e){window.__kxRescue='null';window.__kxDoorArcs='null'}})()`);
       const rj = await wait(() => { const v = G('window.__kxRescue'); return (typeof v === 'string' && v !== '__pending') ? v : null; }, 90000);
       if (rj && rj !== 'null') { try { out.rescue = JSON.parse(rj); } catch (e) { out.rescue = null; } }
-    } catch (e) { console.warn('器具の救済の材料を取れませんでした', e); out.rescue = null; }
+    } catch (e) { console.warn('器具の救済の材料を取れませんでした', e); out.rescue = null; out.diag.push('器具の救済の材料の取り出しに失敗'); }
     /* ドア円弧のペア化（親子ドア・両開き）：救済の材料取りのついでに集めた円弧からペアを作り、
      * openScan のドアランをペア全幅に広げる（js/doorpair.js）。小さい扉（375〜400mm）は
      * 読み取りのドア検出の半径下限（0.45m）未満で doorList に入らず、親子ドアが片開きとして
@@ -177,7 +209,7 @@ export async function readWithFixtures(file, opt = {}) {
           out.open = widenDoorRuns(out.open, out.doorPairs).open;
         }
       }
-    } catch (e) { console.warn('ドアのペア化に失敗', e); }
+    } catch (e) { console.warn('ドアのペア化に失敗', e); out.diag.push('ドアのペア化に失敗'); }
     /* 新しい読み取り・段階3：線のまとまりの「使う・使わない」を選び直して、同じ区画探しをもう一度回す。
      * opt.regroup(out, raw) が「使わないにするまとまりの番号」を返した時だけ回す。回した後は元の選び方に戻して探し直すので、今の読み取りの結果は変わらない。
      * 開口（ドア・扉の無い開口）は、前のKAKUの調べ方に、探し直した区画を一時的に渡して出す */
