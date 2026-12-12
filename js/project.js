@@ -23,6 +23,7 @@ import { computeZones, splitFacesByLine, detectTableAreas } from './zones.js';
 import { computeCoverage } from './coverage.js';
 import { supplementFaces, polygonizeFaces, segsWithoutClusters } from './polygonize.js';
 import { extractDxfDims, checkDimensions, dimCheckFor } from './dxf-dims.js';
+import { checkDimsBySheet, dimSheetsFor } from './dimsheet.js';
 import { estimateSymScale, symScaleFor, scaleCheck, scaleTargetFor, userCoef, scaleGeomBy } from './symscale.js';
 import { buildDrawInfo } from './drawinfo.js';
 import { linkLegend } from './legendlink.js';
@@ -1775,9 +1776,43 @@ function dimSummary(d) {
       check += `<div class="row" style="gap:6px;margin-top:8px"><b class="small">要確認の寸法</b>${fchips}${flagged.length > 60 ? `<span class="small muted">ほか ${flagged.length - 60} 件</span>` : ''}</div>`;
     }
   }
+  /* シートごとの寸法の答え合わせ（sw.105・js/dimsheet.js）。全体の行の下に出す。
+   * シートが2枚未満の図面・JWW（dims 無し）では dimSheetsFor が null を返し、
+   * 今までと表示は変わらない。全体のカードのロジック（n≥1で「確認済み」）は変えない。
+   * 投票の3件ルールはシートごとの行だけに使う：合意が3件以上のシートだけが
+   * 「確認済み」を名乗れる。1〜2件のシートは「件数が足りません」と出す。
+   * 同じ名前のシートが2つ以上ある時は sheetsOf と同じく「（1つ目）」などを付ける */
+  let sheetRows = '';
+  const ds = dimSheetsFor(d);
+  if (ds && ds.rows.length) {
+    const dupCount = {};
+    ds.rows.forEach(r => { if (r.title) dupCount[r.title] = (dupCount[r.title] || 0) + 1; });
+    const seen = {};
+    const sorted = [...ds.rows].sort((p, q) => Math.abs(q.box[3] - p.box[3]) > 1 ? q.box[3] - p.box[3] : p.box[0] - q.box[0]);
+    sheetRows = sorted.map(r => {
+      const dup = r.title && dupCount[r.title] > 1 ? `（${(seen[r.title] = (seen[r.title] || 0) + 1)}つ目）` : '';
+      const name = esc((r.title || '図') + dup);
+      let line = '';
+      if (r.n === 0) {
+        line = `<div class="small muted" style="margin-top:4px">${name}：寸法がありません</div>`;
+      } else if (r.agreed < 3) {
+        line = `<div class="small muted" style="margin-top:4px">${name}：寸法 ${r.n}件（うち合意 ${r.agreed}件）・件数が足りません（確かではありません）</div>`;
+      } else if (typeof r.median === 'number' && Math.abs(r.median - 1) > 0.01) {
+        line = `<div class="small" style="margin-top:4px;color:var(--bad)">${name}：寸法と図形の比率が約${fmtFactor(r.median)}倍です（自動では直しません）</div>`;
+      } else {
+        line = `<div class="small muted" style="margin-top:4px">${name}：寸法で縮尺を確認済み（${r.agreed}件で照合）</div>`;
+      }
+      if (r.outliers && r.outliers.length) {
+        const ochips = r.outliers.slice(0, 60).map(x => `<span class="pill warn">${esc(x.text)}</span>`).join('');
+        line += `<div class="row" style="gap:6px;margin-top:4px"><b class="small">${name}の外れた寸法</b>${ochips}${r.outliers.length > 60 ? `<span class="small muted">ほか ${r.outliers.length - 60} 件</span>` : ''}</div>`;
+      }
+      return line;
+    }).join('');
+    if (ds.outside > 0) sheetRows += `<div class="small muted" style="margin-top:4px">シート外の寸法：${ds.outside}件</div>`;
+  }
   return `<div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><b class="small">寸法</b>
     <span class="pill info">${dims.length}件</span>
-    <span class="small muted">図面に書かれていた寸法です（mm）。見積には入りません</span></div>${check}${symScaleLine(d)}
+    <span class="small muted">図面に書かれていた寸法です（mm）。見積には入りません</span></div>${check}${sheetRows}${symScaleLine(d)}
     <div class="row" style="gap:6px;margin-top:8px">${chips}${dims.length > 60 ? `<span class="small muted">ほか ${dims.length - 60} 件</span>` : ''}</div>${scale}`;
 }
 
@@ -2831,6 +2866,11 @@ function stepRooms(ctx) {
          * 報告だけのために集めて覚える（表示だけ。区画・器具・部屋・見積には使わない）。
          * analysis の後に置く（表の数を数えるため） */
         if (cad) { try { p.drawing.drawInfo = buildDrawInfo({ fileName: p.drawing.fileName, fileType: /\.dxf$/i.test(cad.name) ? 'dxf' : 'jww', layers: (res.lyr || {}).stats || [], texts: res.texts || [], textsRaw: res.rawTexts || null, allSegCount: (res.allSegs && res.allSegs.length) || null, dims, dimCheck, symScale: p.drawing.symScale || null, plan: res.plan, fixtures: allFixtures, furn: p.drawing.furn || [], analysis: p.drawing.analysis || null }); } catch (e2) { console.warn('図面情報の集計に失敗', e2); } }
+        /* シートごとの寸法の答え合わせ（js/dimsheet.js・sw.105）：analysis の
+         * シートごとに寸法の比率を集計して覚える。表示だけ（drawInfo・coverage の隣。
+         * 区画・器具・部屋・見積の数字には使わない）。シートが2枚未満の図面や
+         * JWW（dims が無い）では checkDimsBySheet が null を返し、何も覚えない */
+        if (cad) { try { p.drawing.dimSheets = checkDimsBySheet({ dims, sheets: (p.drawing.analysis && p.drawing.analysis.sheets) || [] }); } catch (e2) { console.warn('シートごとの寸法の答え合わせに失敗', e2); } }
         /* 凡例の紐付け（js/legendlink.js）：仕様表・設備機器表の行とレイヤー名の対応付け。
          * 報告だけ（仕上げの自動割り当てはしない）。失敗しても読み込みは続ける */
         if (cad) { try { p.drawing.legendLinks = linkLegend({ equip: (p.drawing.analysis && p.drawing.analysis.equip) || [], regions: (p.drawing.analysis && p.drawing.analysis.regions) || [], texts: res.texts || [], layers: (res.lyr || {}).stats || [], analysis: p.drawing.analysis || null }); } catch (e2) { console.warn('凡例の紐付けに失敗', e2); } }
