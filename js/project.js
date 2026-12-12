@@ -20,9 +20,12 @@ import { createShapeIndex } from './fixshape.js';
 import { planPropagation, outlinePoints } from './fixpropagate.js';
 import { judgeRooms, ROOM_JUDGE } from './roomjudge.js';
 import { computeZones, splitFacesByLine, detectTableAreas } from './zones.js';
+import { computeCoverage } from './coverage.js';
 import { supplementFaces, polygonizeFaces, segsWithoutClusters } from './polygonize.js';
 import { extractDxfDims, checkDimensions, dimCheckFor } from './dxf-dims.js';
 import { estimateSymScale, symScaleFor, scaleCheck, scaleTargetFor, userCoef, scaleGeomBy } from './symscale.js';
+import { buildDrawInfo } from './drawinfo.js';
+import { linkLegend } from './legendlink.js';
 import { correctFixtureTypes } from './typefix.js';
 import { sheetFixtureCounts } from './sheets.js';
 import { analyzeHangWalls } from './hangwall.js';
@@ -300,7 +303,7 @@ function drawingCard(p) {
     ${oldReadRow(d)}${sheetRow(d)}<div id="dwgView"></div>${sheetNotes(d)}${titleRow(p)}
     <div class="addbar" style="margin-top:10px" id="dwgBar"></div></div>
     <div id="dwgDemo"></div>
-    <div id="dwgFix">${fixSummary(d)}</div><div id="dwgSym">${symSummary(d)}</div><div id="dwgRoom">${roomSummary(d)}</div><div id="dwgZone">${zoneSummary(d)}</div><div id="dwgDim">${dimSummary(d)}</div><div id="dwgReview">${reviewBlock(p)}</div>${elecRow(p)}
+    <div id="dwgFix">${fixSummary(d)}</div><div id="dwgSym">${symSummary(d)}</div><div id="dwgRoom">${roomSummary(d)}</div><div id="dwgZone">${zoneSummary(d)}</div><div id="dwgInfo">${infoBlock(d)}</div><div id="dwgDim">${dimSummary(d)}</div><div id="dwgReview">${reviewBlock(p)}</div>${elecRow(p)}
     <details class="more"><summary>区画の一覧から選ぶ（図面で押しにくい小さい区画など）</summary><div class="facelist" id="dwgFaces"></div></details>
     ${r2row(d)}
     <div class="small muted" id="dwgStatus" style="margin-top:6px"></div></div>`;
@@ -719,6 +722,39 @@ function symScaleLine(d) {
   const basis = ss.source === 'dims' ? `寸法${ss.n}件で照合` : ss.source === 'user' ? '手入力' : `便器${ss.n}件の大きさから推定`;
   return `<div class="small" style="margin-top:6px">シンボルの大きさを${ss.source === 'user' ? '' : '自動'}補正 ×${fmtFactor(1 / ss.factor)}（${basis}）</div>`;
 }
+/* 図面情報（js/drawinfo.js の buildDrawInfo）の表示。読み取り時に集めた
+ * p.drawing.drawInfo を読むだけ（表示だけで、区画・部屋・見積には使わない）。
+ * 古い保存（drawInfo が無い）では出さない。文言は scaleBlock の
+ * 換算係数の状態表示に寄せている。レイヤーは上位5件まで */
+function infoBlock(d) {
+  const info = d && d.drawInfo;
+  if (!info) return '';
+  const kind = info.fileType === 'dxf' ? 'DXF' : 'JWW';
+  const topLayers = (info.layers || []).slice(0, 5).map(l => `${esc(l.layer)} ${l.n}本`).join('・');
+  const layerLine = info.layerCount
+    ? `<div class="small" style="margin-top:6px">レイヤー ${info.layerCount}件${topLayers ? `（${topLayers}）` : ''}</div>` : '';
+  const textLine = info.textCount
+    ? `<div class="small" style="margin-top:2px">文字 ${info.textCount}件</div>`
+    : `<div class="small" style="margin-top:2px">文字がありません</div>`;
+  const dimLine = info.fileType === 'jww'
+    ? `<div class="small" style="margin-top:2px">寸法オブジェクトなし<span class="muted">（JWWは寸法が線と文字で描かれるため）</span></div>`
+    : info.dims.count
+      ? `<div class="small" style="margin-top:2px">寸法オブジェクト ${info.dims.count}件（答え合わせ ${info.dims.checked}件）</div>`
+      : `<div class="small" style="margin-top:2px">寸法オブジェクトなし</div>`;
+  let scaleLine = '';
+  if (info.scale.source === 'dims') {
+    scaleLine = `<div class="small" style="margin-top:2px">縮尺は寸法${info.scale.n}件で照合（換算係数 ×${fmtFactor(1 / info.scale.factor)}）</div>`;
+  } else if (info.scale.source === 'symbols') {
+    scaleLine = `<div class="small" style="margin-top:2px">縮尺は便器${info.scale.n}件の大きさから推定（換算係数 ×${fmtFactor(1 / info.scale.factor)}）<span class="muted">（寸法の答え合わせはできていません）</span></div>`;
+  } else if (info.scale.source === 'user') {
+    scaleLine = `<div class="small" style="margin-top:2px">換算係数 <b>×${fmtFactor(1 / info.scale.factor)}</b> <span class="pill">手入力</span></div>`;
+  } else {
+    scaleLine = `<div class="small" style="margin-top:2px">縮尺の根拠がありません。係数 1（実寸どおり）とみなしています</div>`;
+  }
+  const tableLine = (typeof info.tables === 'number')
+    ? `<div class="small" style="margin-top:2px">表 ${info.tables}件</div>` : '';
+  return `<div class="small" style="margin-top:6px">図面情報（${esc(kind)}・線 ${info.segCount}本・面 ${info.faceCount}件・器具 ${info.fixtureCount}件・家具 ${info.furnCount}件）</div>${layerLine}${textLine}${dimLine}${scaleLine}${tableLine}`;
+}
 /* 縮尺・換算係数の検証（js/symscale.js の scaleCheck）の表示と、要確認リスト。
  * 寸法の答え合わせの行（dimSummary の check）と二重に出さないよう、寸法で状態が
  * 出ている時（寸法で確認済み・寸法との比率のずれ）はここでは状態の行を出さない。
@@ -776,6 +812,29 @@ function openCandRowsHtml(d) {
   return cs.map((c, k) => `<button class="btn sm" data-opencand="${k}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>開口の候補</span><b style="color:var(--bad)">${esc(OPEN_KIND[c.kind] || '開口')}？ 幅 ${c.len}m</b><span class="muted" style="flex:1">${esc(c.why || '')}。壁の面積からは引いていません</span></button>`).join('');
 }
 
+/* 確認リストの図面の行：凡例の紐付け（js/legendlink.js）がレイヤーと対応付けられ
+ * なかった行。表の場所が分かる行はボタン（タップで表へ飛ぶ）、分からない行は表示だけ。
+ * 対応が付いた行は出さない。仕上げの自動割り当てはしない（要確認止まり）。
+ * 古い保存（legendLinks が無い）では出さない */
+function legendRowsHtml(d) {
+  const L = (d && d.legendLinks) || null;
+  if (!L || !Array.isArray(L.rows)) return '';
+  const un = L.rows.filter(r => r && !r.match);
+  if (!un.length) return '';
+  const head = `<div class="small muted" style="margin-top:6px">凡例の紐付け：対応 ${L.matched || 0}件／未対応 ${un.length}件（レイヤー名と共通する仕上げの言葉が無かった行です。仕上げは自動で割り当てていません）</div>`;
+  const rows = un.map(r => {
+    const idx = L.rows.indexOf(r);
+    const label = r.kind === 'equip' ? '設備機器表' : '仕様表';
+    const body = `<span>${label}</span><b>${esc(r.text || '')}</b><span class="muted" style="flex:1">${esc(r.why || 'レイヤーとの対応が付きませんでした')}</span>`;
+    return r.table
+      ? `<button class="btn sm" data-legendlink="${idx}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px">${body}</button>`
+      : `<div class="row small" style="gap:8px;margin-top:6px">${body}</div>`;
+  }).join('');
+  const layers = (L.layersUnmatched || []).map(x => x && x.layer).filter(Boolean);
+  const layerLine = layers.length ? `<div class="small muted" style="margin-top:6px">対応の付かなかったレイヤー：${layers.slice(0, 8).map(esc).join('・')}${layers.length > 8 ? ` ほか${layers.length - 8}件` : ''}</div>` : '';
+  return head + rows + layerLine;
+}
+
 /* 確認リストの図面の行：電気の拾い（js/eleccount.js が電気の図の中で数えた物。
  * 種類ごとの件数を出し、タップでその種類の最初の記号へ飛ぶ。明細には入れていない） */
 function elecRowsHtml(d) {
@@ -788,6 +847,33 @@ function elecRowsHtml(d) {
     rows += `<button class="btn sm" data-elec="${esc(kind)}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left;margin-top:6px"><span>電気の拾い</span><b>${esc(ELEC_KIND_LABEL[kind] || kind)} ${n}件</b><span class="muted" style="flex:1">電気の図として数えました。明細には入れていません</span></button>`;
   }
   return rows;
+}
+
+/* 確認リストの図面の行：線の説明の割合（js/coverage.js が読み取り時に集めた
+ * p.drawing.coverage を読むだけ。表示だけで、区画・部屋・見積には使わない）。
+ * 場所へ飛ぶボタンにはできないので、scaleBlock の垂れ壁の行のような表示行にする。
+ * 古い保存（coverage が無い）では出さない */
+function coverageRowsHtml(d) {
+  const c = (d && d.coverage) || null;
+  if (!c) return '';
+  const pc = v => `${Math.round((v || 0) * 1000) / 10}%`;
+  const m = v => `${Math.round((v || 0) * 100) / 100}m`;
+  const cat = c.byCat || {};
+  let h = `<div class="small" style="margin-top:6px">線の説明：<b>${pc(c.explainedPct)}</b>（${m(c.explainedLen)} / ${m(c.denomLen)}）<span class="muted"> 内訳：区画の面 ${m(cat.face)}・器具 ${m(cat.fixture)}・開口／ドア ${m(cat.opening)}。寸法線らしい線 ${m(c.dimLikeLen)}は分母から除いています（全線分母では ${pc(c.explainedPctTotal)}）</span></div>`;
+  h += `<div class="small" style="margin-top:6px">説明の付かない線：<b>${m(c.unexplainedLen)}（${pc(c.unexplainedPct)}）</b></div>`;
+  const layers = c.byLayer || null;
+  if (layers && layers.length) {
+    const top = layers.slice(0, 5);
+    h += top.map(o => `<div class="small muted" style="margin-top:2px">・${esc(o.layer || '（レイヤー名なし）')}：${m(o.len)}（${o.segs}本）</div>`).join('');
+    if (layers.length > 5) {
+      const rest = layers.slice(5);
+      h += `<div class="small muted" style="margin-top:2px">・他 ${rest.length}レイヤー：${m(rest.reduce((s, o) => s + (o.len || 0), 0))}</div>`;
+    }
+  } else if (layers === null) {
+    h += `<div class="small muted" style="margin-top:2px">レイヤー別は出せません（レイヤー情報が無いため）</div>`;
+  }
+  if (c.furnLen > 0) h += `<div class="small muted" style="margin-top:2px">家具の線：${m(c.furnLen)}（見積の説明には数えていません）</div>`;
+  return h;
 }
 
 /* ---------- 確認の流れ（採用フロー・js/review.js） ----------
@@ -997,8 +1083,8 @@ function reviewBlock(p) {
   const sc = scaleCheck(d);
   const scalePending = sc.state === 'unverified' || sc.state === 'mismatch';
   const remaining = q.remaining + (scalePending ? 1 : 0);
-  const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), openRows = openCandRowsHtml(d), elecRows = elecRowsHtml(d);
-  if (!remaining && !q.done.length && !scaleRow && !hangRows && !openRows && !elecRows) return '';
+  const scaleRow = scaleRowHtml(d), hangRows = hangCheckRowsHtml(d), openRows = openCandRowsHtml(d), elecRows = elecRowsHtml(d), legendRows = legendRowsHtml(d), coverageRows = coverageRowsHtml(d);
+  if (!remaining && !q.done.length && !scaleRow && !hangRows && !openRows && !elecRows && !legendRows && !coverageRows) return '';
   const pill = st => st === 'check' ? '<span class="pill" style="border:1px solid var(--bad);color:var(--bad)">要確認</span>'
     : st === 'near' ? '<span class="pill warn">類似</span>' : '<span class="pill info">確定</span>';
   const acts = it => it.kind === 'face'
@@ -1035,7 +1121,7 @@ function reviewBlock(p) {
   const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span>${dn.decision.auto ? `<span class="pill info">${dn.decision.auto === 'template' ? '型の伝播で自動' : '過去の判定で自動'}</span>` : ''}<span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" data-rv-key="${dn.key}">取り消す</button></div>`).join('')}</div>` : '';
   return `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">確認</b>
     ${remaining ? `<span class="pill warn">残り ${remaining} 件</span>${moneyN > 0 && moneyN < remaining ? `<span class="pill">金額に直結 ${moneyN} 件</span>` : ''}<span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
-    ${scaleRow}${hangRows}${openRows}${elecRows}${moneyHtml}${faceHtml}${doneHtml}</div>`;
+    ${scaleRow}${hangRows}${openRows}${elecRows}${legendRows}${coverageRows}${moneyHtml}${faceHtml}${doneHtml}</div>`;
 }
 
 function dimSummary(d) {
@@ -2102,6 +2188,13 @@ function stepRooms(ctx) {
         /* 解析を後で作り直せるように、文字・長い線・ドアを覚えておく（解析の作りを直した時、開いただけで新しい解析になる） */
         if (cad) p.drawing.src2 = { texts: res.texts || [], rawTexts: res.rawTexts || null, segs: res.longSegs && res.longSegs.length ? res.longSegs : [], doors: res.doorList || [] };
         if (cad) { try { p.drawing.analysis = analyzeFrame({ segs: res.longSegs && res.longSegs.length ? res.longSegs : res.plan.segs, faces: res.plan.faces, texts: res.texts || [], fixtures: allFixtures, doors: res.doorList || [] }); } catch (e2) { console.warn('新しい読み取りの解析に失敗', e2); } }
+        /* 図面情報（js/drawinfo.js）：ファイル種別・レイヤー・文字・寸法・縮尺の根拠を
+         * 報告だけのために集めて覚える（表示だけ。区画・器具・部屋・見積には使わない）。
+         * analysis の後に置く（表の数を数えるため） */
+        if (cad) { try { p.drawing.drawInfo = buildDrawInfo({ fileName: p.drawing.fileName, fileType: /\.dxf$/i.test(cad.name) ? 'dxf' : 'jww', layers: (res.lyr || {}).stats || [], texts: res.texts || [], textsRaw: res.rawTexts || null, allSegCount: (res.allSegs && res.allSegs.length) || null, dims, dimCheck, symScale: p.drawing.symScale || null, plan: res.plan, fixtures: allFixtures, furn: p.drawing.furn || [], analysis: p.drawing.analysis || null }); } catch (e2) { console.warn('図面情報の集計に失敗', e2); } }
+        /* 凡例の紐付け（js/legendlink.js）：仕様表・設備機器表の行とレイヤー名の対応付け。
+         * 報告だけ（仕上げの自動割り当てはしない）。失敗しても読み込みは続ける */
+        if (cad) { try { p.drawing.legendLinks = linkLegend({ equip: (p.drawing.analysis && p.drawing.analysis.equip) || [], regions: (p.drawing.analysis && p.drawing.analysis.regions) || [], texts: res.texts || [], layers: (res.lyr || {}).stats || [], analysis: p.drawing.analysis || null }); } catch (e2) { console.warn('凡例の紐付けに失敗', e2); } }
         /* 電気の拾い（js/eleccount.js）：電気の図だと分かった面の中だけで、電気レイヤーの
          * 記号を数えて覚える（確認リストに出すだけ。明細には入れない）。ふつうの平面図では
          * 発火せず、drawing.elec は {active:false} になる。材料（レイヤー名つきの線）は
@@ -2109,6 +2202,9 @@ function stepRooms(ctx) {
         if (cad) { try { p.drawing.elec = countElectrical({ lyrStats: (res.lyr || {}).stats || [], lyrSegs: (res.lyr || {}).segs || [], texts: res.texts || [], sheets: (p.drawing.analysis && p.drawing.analysis.sheets) || [], allSegs: res.plan.segs || [] }); } catch (e2) { console.warn('電気の拾いに失敗', e2); p.drawing.elec = { active: false, unable: false, why: '', regions: [], items: [], counts: {} }; } }
         /* ゾーン分けは解析の後（表・表題欄・図枠と確定した区画を候補に入れないため、印を渡す） */
         if (cad) { try { p.drawing.zones = computeZones({ segs: res.plan.segs || [], faces: res.plan.faces || [], texts: res.texts || [], doors: res.doorList || [], marks: (p.drawing.analysis && p.drawing.analysis.marks) || null, fixtures: allFixtures }).map(z => ({ id: uid('z'), fixed: false, ...z })); } catch (e2) { console.warn('ゾーン分けに失敗', e2); p.drawing.zones = []; } }
+        /* 線の説明の割合（js/coverage.js）：報告だけ。区画・器具・部屋・見積の数字は変えない。
+         * 線プールは間引き前の全線（res.allSegs。無ければ plan.segs）、レイヤーは res.allSegLayers */
+        if (cad) { try { p.drawing.coverage = computeCoverage({ segs: (res.allSegs && res.allSegs.length) ? res.allSegs : (res.plan.segs || []), layers: res.allSegLayers || null, faces: res.plan.faces || [], zones: p.drawing.zones || [], fixtures: allFixtures, furn: p.drawing.furn || [], doors: res.doorList || [], open: p.drawing.open || {}, texts: res.texts || [], dims, dimCheck, analysis: p.drawing.analysis || null }); } catch (e2) { console.warn('線の説明の割合に失敗', e2); } }
         /* 補足区画：区画として拾えなかった床を、自前の輪郭化（js/polygonize.js）で線そのものから作る。
          * エンジンの区画と重なる物は作らない（エンジン優先）。表示と部屋の見分けだけに使い、部屋・ゾーン・見積には入れない。
          * 表・仕上げ表のラベル帯の中の輪は、表の検出（detectTableAreas）と解析の領域（table/title）を使って最初から作らない */
@@ -2456,6 +2552,11 @@ function stepRooms(ctx) {
     if (elb) { const el = (p.drawing && p.drawing.elec) || null;
       const it = elb.dataset.elec === '__unable' ? ((el && el.regions || [])[0] || null) : ((el && el.items || []).find(q => q.kind === elb.dataset.elec) || null);
       if (it && view) { window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([it.cx - 1.5, it.cy - 1.5, it.cx + 1.5, it.cy + 1.5]); }
+      return; }
+    /* 凡例の紐付けの行：表の場所へ飛ぶ（legendRowsHtml のボタン用） */
+    const lgb = e.target.closest('[data-legendlink]');
+    if (lgb) { const r = ((p.drawing && p.drawing.legendLinks && p.drawing.legendLinks.rows) || [])[+lgb.dataset.legendlink];
+      if (r && r.table && view) { const b = r.table; window.scrollTo({ top: 0, behavior: 'smooth' }); view.zoomTo([b[0] - 0.3, b[1] - 0.3, b[2] + 0.3, b[3] + 0.3]); }
       return; }
     const sreg = e.target.closest('[data-symreg]');
     if (sreg) { const s = symList(p.drawing).find(q => q.k === +sreg.dataset.symreg);

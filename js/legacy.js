@@ -88,10 +88,12 @@ export async function readWithFixtures(file, opt = {}) {
      * 形ではないので除く。使うのは js/fixshape.js の特徴取り出しだけで、線そのものは
      * 案件に覚えない（特徴だけを器具に付け足す）。多すぎる図面では無しにして、
      * 呼び出し側は plan の線で代用する */
+    /* 線の説明の割合（js/coverage.js）のレイヤー別集計の材料：allSegs と同じ順序・
+     * 同じハッチ除外条件のレイヤー名配列も一緒にもらう。既存の出力は変えない */
     try {
       const E = W.document.getElementById('engineFrame').contentWindow;
-      const allS = JSON.parse(E.eval(`(()=>{if(!RG||!RG.segs)return'null';const M=rgM(),q=v=>Math.round(v*1000)/1000,o=[];RG.segs.forEach((s,i)=>{if(RG.autoHatch&&RG.hatch&&RG.hatch.has(i))return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);o.push([q(a[0]),q(a[1]),q(b[0]),q(b[1])])});return JSON.stringify(o)})()`));
-      if (Array.isArray(allS) && allS.length && allS.length <= 150000) out.allSegs = allS;
+      const allSL = JSON.parse(E.eval(`(()=>{if(!RG||!RG.segs)return'null';const M=rgM(),q=v=>Math.round(v*1000)/1000,o=[],ly=[];RG.segs.forEach((s,i)=>{if(RG.autoHatch&&RG.hatch&&RG.hatch.has(i))return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);o.push([q(a[0]),q(a[1]),q(b[0]),q(b[1])]);ly.push(String(s[0]||''))});return JSON.stringify({segs:o,layers:ly})})()`));
+      if (allSL && Array.isArray(allSL.segs) && allSL.segs.length && allSL.segs.length <= 150000) { out.allSegs = allSL.segs; if (Array.isArray(allSL.layers) && allSL.layers.length === allSL.segs.length) out.allSegLayers = allSL.layers; }
     } catch (e) { console.warn('器具の形の材料を取れませんでした', e); }
     /* 電気の拾いの材料：レイヤー名つきの線（電気系レイヤーの物だけ）と、全レイヤーの本数・長さ・外形。
      * 読み取りには使わない（js/eleccount.js が、電気の図だと分かった面の中でだけ数える）。
