@@ -10,7 +10,7 @@ import { SYS, MANY, sysOptions, rebuild, PIPE_LOSS } from './piping.js';
 import { importDrawing, groupGeom, roomHoles, planCH, clusterSheets, orderFaces as orderFacesOf } from './drawing.js';
 import { readWithFixtures, oldFaceLights, roomOpenRuns, FIX_NAMES, FIX_ITEMS, FIX_WORDS } from './legacy.js';
 import { planView, roomColor } from './planview.js';
-import { classifyFixtureDisplay, classifyCluster, buildChairContexts, bareClusterFlags, nonObjectFlags, titleRegionFlags, slimSymFeat, SYM_VERDICTS, SYM_DICT } from './symdict.js';
+import { classifyFixtureDisplay, classifyFixtureShape, classifyBox, classifyCluster, buildChairContexts, bareClusterFlags, nonObjectFlags, titleRegionFlags, slimSymFeat, SYM_VERDICTS, SYM_DICT } from './symdict.js';
 import { detectFurniture, baseFurn } from './furndetect.js';
 import { detectSparseCandidates } from './sparsecand.js';
 import { rescueFixtures, mergeFixtures } from './fixrescue.js';
@@ -25,6 +25,7 @@ import { supplementFaces, polygonizeFaces, segsWithoutClusters } from './polygon
 import { extractDxfDims, checkDimensions, dimCheckFor } from './dxf-dims.js';
 import { checkDimsBySheet, dimSheetsFor } from './dimsheet.js';
 import { measureMagicFill, magicFillFor } from './magicfill.js';
+import { measureVectorScan, vectorScanFor } from './vectorscan.js';
 import { estimateSymScale, symScaleFor, scaleCheck, scaleTargetFor, userCoef, scaleGeomBy } from './symscale.js';
 import { buildDrawInfo } from './drawinfo.js';
 import { linkLegend } from './legendlink.js';
@@ -681,6 +682,63 @@ function buildMagicFill(d) {
   return measureMagicFill({ segs: d.plan.segs, faces, sheets: (d.analysis && d.analysis.sheets) || [], roomIds });
 }
 
+/* 形の一致の答え合わせの材料（js/vectorscan.js・sw.107）：器具を種にして、
+ * 同じ形の物を図面全体から探す。表示だけ（区画・器具・部屋・見積の数字には
+ * 使わない。拾い漏れの候補・数えすぎの疑いは要確認に出すだけで、勝手に直さない）。
+ * 読み込みの最後に1回だけ作る（magicFill と同じ。種は器具の表示の種類で、
+ * 表示が other／unknown の時は辞書の種類、それも無ければ読み取りの種類を
+ * 種の種類にする。辞書の突き合わせは、形の特徴が決着した物はそれ、無ければ
+ * 寸法だけ。box-clipped の輪郭は壁の断片が混ざるため、寸法だけの辞書を
+ * ヒントの箱（器具の箱その物）で確かめる。部屋の面は部屋と判定された面だけに
+ * 絞る（magicFill と同じ。表の中の面まで入れると部屋の絞り込みが汚れるため） */
+function buildVectorScan(d) {
+  if (!d || !d.plan || !Array.isArray(d.plan.segs) || !d.plan.segs.length) return null;
+  const fx = (d.fixtures || []).filter(x => x && x.b);
+  if (!fx.length) return null;
+  const TF = typeFixMap(d);
+  const S = symList(d);
+  const byK = new Map(S.map(s => [s.k, s]));
+  const ss = symScaleFor(d);
+  const scale = (ss && ss.factor > 0) ? ss.factor : 1;
+  const allSegs = [...(d.plan.segs || []), ...(d.plan.dsegs || [])];
+  const shapeIdx = createShapeIndex(allSegs);
+  const seeds = fx.map((x, k) => {
+    const shown = shownFixType(TF, x, k);
+    const disp = byK.get(k);
+    const cat = (shown === 'other' || shown === 'unknown')
+      ? ((disp && (disp.category || disp.boxCat)) || (x.t && x.t !== 'other' && x.t !== 'unknown' ? x.t : null))
+      : null;
+    return { box: x.b, type: shown, category: cat, index: k };
+  });
+  const classify = (box, feat, src, hintBox) => {
+    const sb = hintBox || box;
+    if (src === 'clipped') return classifyBox(sb, [], scale);
+    const s = feat ? classifyFixtureShape(feat, scale) : null;
+    if (s && s.verdict === 'hit') return s;
+    return classifyBox(sb, [], scale);
+  };
+  const rj = roomJudge(d);
+  const zoneNameOf = new Map();
+  (d.zones || []).forEach(z => { if (z.name) (z.faces || []).forEach(i => { if (!zoneNameOf.has(i)) zoneNameOf.set(i, z.name); }); });
+  const faces = judgeFacesOf(d)
+    .filter(f => f && rj.map[f.i] === 'room')
+    .map(f => ({ poly: f.poly, name: f.name || zoneNameOf.get(f.i) || '' }));
+  const tb = detectTableAreas({ faces: d.plan.faces || [], texts: (d.src2 && d.src2.texts) || [], fixtures: fx, doors: d.doors || [] }).boxes;
+  const rb = ((d.analysis && d.analysis.regions) || []).filter(x => x.type === 'table' || x.type === 'title').map(x => x.box);
+  return measureVectorScan({
+    segs: d.plan.segs,
+    seeds,
+    clusters: d.furn || [],
+    texts: (d.src2 && d.src2.texts) || [],
+    faces,
+    excludeBoxes: [...tb, ...rb],
+    classify,
+    featuresFor: b => { try { return shapeIdx.featuresFor(b); } catch (e) { return null; } },
+    outlineFor: b => { try { return shapeIdx.outlineFor(b); } catch (e) { return null; } },
+    typeOf: c => (CATEGORY_TYPE && CATEGORY_TYPE[c]) || c,
+  });
+}
+
 function fixSummary(d) {
   const fx = d.fixtures || [];
   if (!fx.length) return d.fixtures ? '<div class="small muted" style="margin-top:8px">器具は見つかりませんでした。</div>' : '';
@@ -916,6 +974,36 @@ function magicFillRowsHtml(d) {
   if (bad.length > 8) h += `<div class="small muted" style="margin-top:2px">ほか ${bad.length - 8}部屋も食い違っています</div>`;
   if (c.seedFail > 0) h += `<div class="small muted" style="margin-top:6px">中の点が決まらなかった面が ${c.seedFail}面あります（線の上に載ったなど。測れなかっただけで、KAKUの面はそのままです）</div>`;
   (mf.notes || []).forEach(n => { h += `<div class="small muted" style="margin-top:2px">${esc(n)}</div>`; });
+  return h;
+}
+
+/* 形の一致の答え合わせの行（js/vectorscan.js・sw.107）：vectorScanFor(d) で
+ * p.drawing.vectorScan を読むだけ。表示だけで、区画・器具・部屋・見積には使わない）。
+ * 拾い漏れの候補（形が一致するのにKAKUが器具として拾っていない物）と数えすぎの
+ * 疑い（KAKUが数えたが形の一致が無い物）を要確認に出す（最大8件ずつ。場所へ
+ * 飛ぶボタンは無い）。古い保存（vectorScan が無い）では出さない */
+function vectorScanRowsHtml(d) {
+  const vs = (typeof vectorScanFor === 'function' ? vectorScanFor(d) : (d && d.vectorScan)) || null;
+  if (!vs || !vs.counts) return '';
+  const c = vs.counts;
+  const kindLabel = k => (FIX_NAMES && FIX_NAMES[k]) || k || '器具';
+  const sizeLabel = s => (s && s.length >= 2) ? `${s[0]}×${s[1]}mm` : '';
+  let h = `<div class="small" style="margin-top:6px">形の一致の答え合わせ：<b>${c.seeds}件</b>の器具を種にしました（輪郭が測れた ${c.withTemplate}件）<span class="muted"> 確認 ${c.confirmed}・裏付けあり ${c.supported}・数えすぎの疑い ${c.suspects}・拾い漏れの候補 ${c.missed}件・測れなかった ${c.noOutline + c.noKind}件。KAKUの器具の数・見積の数量は変えていません（形の一致は第二の意見です）</span></div>`;
+  const missed = (vs.missedAll || []).slice(0, 8);
+  missed.forEach(m => {
+    const room = m.room ? `（${esc(m.room)}）` : '';
+    h += `<div class="small" style="margin-top:6px"><b>${esc(kindLabel(m.dictCategory || m.key))}</b> ${esc(sizeLabel(m.sizeMm))}${room}：形が一致するのに器具として拾っていない物があります<span class="muted">（シャンファー ${m.chamfer}・辞書 ${esc(m.dictCategory || '-')}。KAKUの数は変えていません）</span></div>`;
+  });
+  if ((vs.missedAll || []).length > 8) h += `<div class="small muted" style="margin-top:2px">ほか ${(vs.missedAll || []).length - 8}件も拾い漏れの候補があります</div>`;
+  const susp = (vs.seeds || []).filter(s => s.suspect).slice(0, 8);
+  susp.forEach(s => {
+    const why = s.suspectWhy === 'dict-hit-other'
+      ? `辞書では別の種類（${esc((s.selfDict && s.selfDict.category) || '-') }）と判定されました`
+      : '形の一致が無く、辞書でも種類が確かめられませんでした';
+    h += `<div class="small" style="margin-top:6px"><b>${esc(kindLabel(s.key))}</b> ${esc(sizeLabel(s.sizeMm))}：${why}<span class="muted">（数えすぎの疑い。KAKUの数は変えていません）</span></div>`;
+  });
+  if ((vs.seeds || []).filter(s => s.suspect).length > 8) h += `<div class="small muted" style="margin-top:2px">ほか ${(vs.seeds || []).filter(s => s.suspect).length - 8}件も数えすぎの疑いがあります</div>`;
+  (vs.notes || []).forEach(n => { h += `<div class="small muted" style="margin-top:2px">${esc(n)}</div>`; });
   return h;
 }
 
@@ -1723,6 +1811,9 @@ function reviewBlock(p) {
   /* 塗りつぶしの答え合わせ（sw.106）。typeof のガードは legendTypeRowsHtml と同じ理由
    * （旧 tests が reviewBlock を抜き出して eval するため。古い保存では '' になる） */
   const magicFillRows = typeof magicFillRowsHtml === 'function' ? magicFillRowsHtml(d) : '';
+  /* 形の一致の答え合わせ（sw.107）。typeof のガードは magicFillRowsHtml と同じ理由
+   * （旧 tests が reviewBlock を抜き出して eval するため。古い保存では '' になる） */
+  const vectorScanRows = typeof vectorScanRowsHtml === 'function' ? vectorScanRowsHtml(d) : '';
   /* 凡例・建具表の読み取り結果（設計3）。表の行の一覧と、読めなかった表。
    * typeof のガードは、旧 tests/review102.test.mjs・review103.test.mjs が
    * reviewBlock を抜き出して eval するため（legendTypeRowsHtml は渡されない。
@@ -1731,7 +1822,7 @@ function reviewBlock(p) {
   /* 仕上表の行は読めたが部屋に結び付けられなかった物（設計4。提案として部屋に付けず、
    * ここにだけ出す。表の場所へ飛ぶボタンは凡例の紐付けの行と同じ data-legendlink） */
   const finNote = (q.finUnmatched && q.finUnmatched.length) ? `<div class="small" style="margin-top:10px"><button class="btn sm" data-legendlink="${q.finUnmatched[0].legendIdx}" style="justify-content:flex-start;gap:8px;min-height:40px;width:100%;text-align:left"><span style="flex:1"><b>仕上表の行 ${q.finUnmatched.length}件が読めましたが、部屋に結び付けられませんでした</b><br><span class="muted">${esc(q.finUnmatched[0].why)}。仕上げは部屋ごとに選んでください。表の場所へ飛びます</span></span></button></div>` : '';
-  if (!remaining && !q.done.length && !(q.counts && q.counts.dropped) && !scaleRow && !hangRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows && !finNote && !legendTypeRows && !magicFillRows) return '';
+  if (!remaining && !q.done.length && !(q.counts && q.counts.dropped) && !scaleRow && !hangRows && !elecRows && !legendRows && !coverageRows && !groupDiagRows && !finNote && !legendTypeRows && !magicFillRows && !vectorScanRows) return '';
   const pill = st => st === 'check' ? '<span class="pill" style="border:1px solid var(--bad);color:var(--bad)">要確認</span>'
     : st === 'near' ? '<span class="pill warn">類似</span>' : '<span class="pill info">確定</span>';
   /* 型の表示（設計3）。型名があれば「型：名前」、型なしは赤文字で「型なし」。
@@ -1800,7 +1891,7 @@ function reviewBlock(p) {
   const doneHtml = q.done.length ? `<div style="margin-top:8px">${q.done.map(dn => `<div class="row small muted" style="gap:6px;margin-top:4px"><span>${dn.decision.d === 'adopt' ? '採用' : '却下'}：${esc(dn.title)}</span>${dn.decision.auto ? `<span class="pill info">${dn.decision.auto === 'template' ? '型の伝播で自動' : '過去の判定で自動'}</span>` : ''}<span class="spacer"></span><button class="btn sm ghost" data-rv-act="undo" data-rv-kind="${dn.kind}" ${dn.keys ? `data-rv-keys="${dn.keys.join(',')}"` : `data-rv-key="${dn.key}"`}>取り消す</button></div>`).join('')}</div>` : '';
   return `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><div class="row"><b class="small">確認</b>
     ${remaining ? `<span class="pill warn">残り ${remaining} 件</span>${moneyN > 0 && moneyN < remaining ? `<span class="pill">金額に直結 ${moneyN} 件</span>` : ''}<span class="small muted">判定が確かでない物です。行を押すと図面の場所へ飛びます。採用すると見積の数に反映されます</span>` : '<span class="pill ok">確認は全部終わりました</span>'}</div>
-    ${scaleRow}${hangRows}${elecRows}${legendRows}${legendTypeRows}${finNote}${coverageRows}${magicFillRows}${groupDiagRows}${questionHtml}${pendingHtml}${pendingLine}${moneyHtml}${faceHtml}${droppedHtml}${doneHtml}</div>`;
+    ${scaleRow}${hangRows}${elecRows}${legendRows}${legendTypeRows}${finNote}${coverageRows}${magicFillRows}${vectorScanRows}${groupDiagRows}${questionHtml}${pendingHtml}${pendingLine}${moneyHtml}${faceHtml}${droppedHtml}${doneHtml}</div>`;
 }
 
 function dimSummary(d) {
@@ -3090,6 +3181,11 @@ function stepRooms(ctx) {
          * 壁は表示ONの線（plan.segs。間引き解消済み）だけを使う。表示OFFグループの線は
          * 幻の壁になるため使わない）。失敗しても読み込みは続ける */
         if (cad) { try { p.drawing.magicFill = buildMagicFill(p.drawing); } catch (e2) { console.warn('塗りつぶしの答え合わせに失敗', e2); } }
+        /* 形の一致の答え合わせ（js/vectorscan.js・sw.107）：器具を種にして同じ形の物を
+         * 探す。表示だけ（区画・器具・部屋・見積の数字には使わない）。読み込みの最後に
+         * 置く（器具・ゾーン・補足区画・判断の引き継ぎが全部済んでから。失敗しても
+         * 読み込みは続ける） */
+        if (cad) { try { p.drawing.vectorScan = buildVectorScan(p.drawing); } catch (e2) { console.warn('形の一致の答え合わせに失敗', e2); } }
         sel.clear(); touch(p); draw();
         toast(`区画を ${res.plan.faces.length} 個${cad ? `、器具を ${allFixtures.filter(x => x.t !== 'other').length} 個` : ''}見つけました`);
       } catch (err) {
