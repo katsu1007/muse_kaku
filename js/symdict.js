@@ -4991,14 +4991,36 @@ export function classifyFixtureDisplay(b, userDict = [], scale = 1, feat = null)
   const r = classifyBox(b, userDict, scale, feat);
   const base = { ...r, rawVerdict: r.verdict, boxCat: r.category, boxScore: r.score, boxVeto: r.sizeVeto || null };
   if (r.mine) return base;
+  let s = null;
   if (feat) {
-    const s = classifyFixtureShape(feat, scale);
+    s = classifyFixtureShape(feat, scale);
     /* 形の「検出」にするのは、オフィス什器で決着した物と、タンク帯の証拠で
      * 決着した便器（s.tankBand が付いた物）と、衛生器具の形の証拠分岐で
      * 決着した小便器・洗面器（s.urinalShape / s.basinShape が付いた物）だけ */
     if (s && s.verdict === 'hit' && (SHAPE_DISPLAY_KINDS.has(SYM_KIND_OF.get(s.category)) || s.tankBand != null || s.urinalShape != null || s.basinShape != null)) {
       return { ...base, verdict: 'hit', category: s.category, score: s.score, second: s.second, secondScore: s.secondScore, chairScore: s.chairScore, sizeVeto: null, shapeBased: true, ...(s.tankBand != null ? { tankBand: s.tankBand } : {}), ...(s.urinalShape != null ? { urinalShape: s.urinalShape } : {}), ...(s.basinShape != null ? { basinShape: s.basinShape } : {}) };
     }
+  }
+  /* 寸法の安全弁が掛かった類似＋形の証拠が別の種類を指す時は、寸法だけの
+   * カテゴリを出さず要確認に落とす（2026-12-13・洗面台450×500の件）。
+   * 寸法だけでは 450×500 が小便器の実測パターンに 1.0 で当たるが、寸法帯
+   * （短辺≤420・長辺≤460）の外のため安全弁が掛かって類似止まり。形を測ると
+   * 内側の楕円（300×360・弧率1.0）の1位は収納（ナイトテーブルの実測 450×500）
+   * 1.0 で、寸法の1位（小便器）と食い違う。寸法と形の1位が食い違い、どちらも
+   * 0.90 以上で決着しない物は、カテゴリを出さず要確認にする（未確定を確定
+   * しない・状況証拠だけで確定にしない）。条件は3つ全部そろった時だけ：
+   *   - 寸法だけの判定が類似＋寸法の安全弁（sizeVeto）付き
+   *   - 形の特徴が測れている（feat あり）
+   *   - 形の判定が 0.90 以上（＝verdict が unknown でない）で、寸法のカテゴリと違う種類を指す
+   * 形が黙っている（unknown）時・形が同じ種類を指す時・安全弁が無い時は従来どおり。
+   * 生の寸法判定（rawVerdict・boxCat・boxScore・boxVeto）は残す（タイプ補正が使う）。
+   * 実測の境界（10図面＋2図面の全器具）：発火は upload F7〜F10・hard F2 の
+   * 450×500 ×5件だけ。三井屋の小便器（形の証拠で hit・urinalShape／寸法 hit で
+   * 安全弁なし）・事務所の小便器 350×400（寸法 hit・安全弁なし・形は黙っている）・
+   * sample10/sample2 の 486×452（形も小便器で一致）・sample8 の 385×300
+   * （形は黙っている）は発火しない。 */
+  if (feat && s && r.verdict === 'near' && r.sizeVeto && s.verdict !== 'unknown' && s.category && s.category !== r.category) {
+    return { ...base, verdict: 'unknown', category: null, score: 0, second: null, secondScore: 0, sizeVeto: r.sizeVeto || null, shapeConflict: s.category };
   }
   if (r.verdict !== 'hit') return base;
   return { ...base, verdict: 'near', capped: true };

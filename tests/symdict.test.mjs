@@ -132,6 +132,71 @@ test('表示用判定（sw.46）：自分の辞書の確定は落とさない／
   assert.equal(u.rawVerdict, 'unknown');
 });
 
+/* 洗面台450×500の要確認化（2026-12-13）：寸法だけでは小便器の実測パターンに
+ * 1.0 で当たるが、寸法帯の外で安全弁が掛かり、形を測ると内側の楕円（300×360）
+ * の1位は収納 1.0 で寸法の1位と食い違う。寸法と形の1位が食い違う物は、
+ * カテゴリを出さず要確認にする。実測の特徴は upload.dxf・upload-636881ac.dxf
+ * の fixshape の値そのまま（arc0・内側の楕円 300×360・弧率1.0・仕切り36本） */
+const washbasin450Feat = { short: 450, long: 500, arcShare: 0, closed: true, innerClosed: true, innerShapes: [{ short: 300, long: 360, arcShare: 1, n: 36 }], dividers: 36, tankBand: null, n: 4, tier: 1 };
+const urinal350Feat = { short: 350, long: 400, arcShare: 0, closed: true, innerClosed: true, innerShapes: [{ short: 194, long: 300, arcShare: 1, n: 28 }], dividers: 34, tankBand: null, n: 4, tier: 1 };
+
+test('洗面台450×500：形が測れて寸法と食い違う時は要確認（unknown）にする', () => {
+  const r = classifyFixtureDisplay([0, 0, 0.45, 0.5], [], 1, washbasin450Feat);
+  assert.equal(r.verdict, 'unknown');
+  assert.equal(r.category, null);
+  assert.equal(r.score, 0);
+  assert.equal(r.shapeConflict, '収納（棚・キャビネット）');
+  /* 生の寸法判定は残す（タイプ補正が使う） */
+  assert.equal(r.rawVerdict, 'near');
+  assert.equal(r.boxCat, '小便器');
+  assert.equal(r.boxScore, 1);
+  assert.equal(r.boxVeto, 'urinal-size');
+  /* 寸法だけの辞書（classifyBox）は従来どおり小便器 near 1.0。変えるのは表示だけ */
+  const raw = classifyBox([0, 0, 0.45, 0.5]);
+  assert.equal(raw.verdict, 'near');
+  assert.equal(raw.category, '小便器');
+  assert.equal(raw.score, 1);
+});
+
+test('洗面台450×500：形が測れなければ従来どおり類似（小便器）のまま', () => {
+  const r = classifyFixtureDisplay([0, 0, 0.45, 0.5]);
+  assert.equal(r.verdict, 'near');
+  assert.equal(r.category, '小便器');
+  assert.equal(r.score, 1);
+});
+
+test('本物の小便器350×400：形が黙っている時は小便器の類似のまま落とさない', () => {
+  const r = classifyFixtureDisplay([0, 0, 0.35, 0.4], [], 1, urinal350Feat);
+  assert.equal(r.verdict, 'near');
+  assert.equal(r.category, '小便器');
+  assert.ok(Math.abs(r.score - 0.9563419117647058) < 1e-12);
+  assert.equal(r.boxVeto, null);
+});
+
+test('小便器486×452（sample10/sample2）：形も小便器で一致する時は落とさない', () => {
+  const feat = { short: 486, long: 452, arcShare: 0.85, closed: true, innerClosed: false, innerShapes: [], dividers: 0, tankBand: null, n: 75, tier: 1 };
+  const r = classifyFixtureDisplay([0, 0, 0.486, 0.452], [], 1, feat);
+  assert.equal(r.verdict, 'near');
+  assert.equal(r.category, '小便器');
+  assert.equal(r.boxVeto, 'urinal-size');
+});
+
+test('三井屋の小便器349×509：形の証拠で hit（urinalShape）のまま落とさない', () => {
+  const feat = { short: 349, long: 509, arcShare: 0.88, closed: true, innerClosed: true, innerShapes: [{ short: 271, long: 357, arcShare: 1, n: 520 }], dividers: 1, tankBand: null, n: 520, tier: 1 };
+  const r = classifyFixtureDisplay([0, 0, 0.349, 0.509], [], 1, feat);
+  assert.equal(r.verdict, 'hit');
+  assert.equal(r.category, '小便器');
+  assert.equal(r.urinalShape, true);
+});
+
+test('小便器385×300（sample8）：形が黙っている時は類似のまま落とさない', () => {
+  const feat = { short: 385, long: 300, arcShare: 0.11, closed: true, innerClosed: false, innerShapes: [], dividers: 0, tankBand: null, n: 14, tier: 1 };
+  const r = classifyFixtureDisplay([0, 0, 0.385, 0.3], [], 1, feat);
+  assert.equal(r.verdict, 'near');
+  assert.equal(r.category, '小便器');
+  assert.equal(r.boxVeto, 'urinal-size');
+});
+
 test('CC0実測：浴槽（750×1700・円弧0.25・内側の閉曲線あり）は浴槽', () => {
   const r = classifySymbol({ short: 750, long: 1700, arcShare: 0.25, closed: true, innerClosed: true, dividers: null });
   assert.equal(r.result, '浴槽');
