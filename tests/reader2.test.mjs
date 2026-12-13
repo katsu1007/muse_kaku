@@ -143,6 +143,16 @@ test('文字：「〜室」で終わる部屋名に役職の言葉（作成・�
   assert.equal(classify('縮尺は未入力'), 'title'); assert.equal(classify('構造図作成前'), 'title'); assert.equal(classify('承認図面'), 'title');
 });
 
+test('文字：エントランス・書庫も部屋名（難しめ図面の2面が部屋にならなかったため）', () => {
+  /* 難しめ図面（upload-636881ac.dxf）：エントランス16.74㎡・書庫7.34㎡の面に文字はあるのに
+   * ROOMISH_REに2語が無く 'other' になり部屋にならなかった。玄関の近くにエントランス、倉庫の近くに書庫 */
+  assert.equal(classify('エントランス'), 'room');
+  assert.equal(classify('書庫'), 'room');
+  /* 書庫は倉庫と別物（「書庫」に「倉庫」は含まれない）。倉庫は従来通り部屋名 */
+  assert.equal(classify('倉庫'), 'room');
+  assert.equal(classify('玄関'), 'room');
+});
+
 test('文字：英語の部屋名は全体一致でだけ拾う（表記ゆれは割り直して比べる）', () => {
   /* そのままの形（z3 の実測ラベル） */
   for (const t of ['KITCHEN', 'BATH', 'WC', 'TOILET', 'BEDROOM 1', 'BEDROOM 2', 'EXAM 1', 'EXAM 2', 'EXAM 3', 'RECEPTION', 'OFFICE', 'STORAGE', 'CLOSET', 'STAIR', 'TREATMENT', 'X-RAY', 'STAFF'])

@@ -10,7 +10,7 @@
 export const VER = 1;
 const TITLE_RE = /工事名|工事件名|図面名|図面番号|図\s*番|縮\s*尺|SCALE|DATE|日\s*付|承\s*認|設\s*計|製\s*図|検\s*図|作\s*成|DWG|DRAWN|CHECKED|TITLE|図面名称|工事名称/i;
 /* 部屋らしい名前（除外を止めるための安全側の判定。広めに取る） */
-export const ROOMISH_RE = /室|便所|トイレ|WC|ＷＣ|廊下|ホール|ロビー|玄関|階段|倉庫|物入|厨房|食堂|事務|受付|更衣|ロッカー|浴|洗面|脱衣|機械|スペース|ブース|課$|店舗|売場|居間|台所|和室|洋室|LDK|ＬＤＫ|キッチン|リビング/;
+export const ROOMISH_RE = /室|便所|トイレ|WC|ＷＣ|廊下|ホール|ロビー|玄関|エントランス|階段|倉庫|書庫|物入|厨房|食堂|事務|受付|更衣|ロッカー|浴|洗面|脱衣|機械|スペース|ブース|課$|店舗|売場|居間|台所|和室|洋室|LDK|ＬＤＫ|キッチン|リビング/;
 
 const pip = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
 const boxOf = P => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; P.forEach(q => { if (q[0] < a) a = q[0]; if (q[0] > c) c = q[0]; if (q[1] < b) b = q[1]; if (q[1] > d) d = q[1]; }); return [a, b, c, d]; };
