@@ -571,3 +571,23 @@ test('判断ゼロ不変：opens・openRuns が無ければ従来の戻り値と
   assert.equal(empty.counts.questions, 0);
   assert.equal(empty.tiers.questions, 0);
 });
+
+/* ---------- 名前の候補（amb）：境界線の上の文字が隣の区画と割れた名前 ---------- */
+test('キュー：名前の候補がある区画は、確定でも要確認で候補付きに出る', () => {
+  const q = buildReviewQueue({
+    fixNames: FN, countableTypes: COUNTABLE,
+    fixtures: [], furn: [],
+    faces: [
+      faceE(129, { judge: 'room', why: ['名前'], area: 21.41, amb: ['食堂'] }),   // 確定でも候補があれば要確認
+      faceE(133, { judge: 'room', why: ['ゾーン'], area: 39.76, name: '食堂' }),  // 候補なしは今までどおり類似
+      faceE(140, { judge: 'out', why: [], area: 30, amb: ['食堂'] }),             // 部屋でない面には出さない
+    ],
+  });
+  const flat = q.rows.flatMap(r => r.type === 'item' ? [r.item] : r.items);
+  const amb = flat.find(i => i.key === 129);
+  assert.ok(amb, '候補のある区画がキューに出る');
+  assert.equal(amb.state, 'check');
+  assert.ok(amb.title.includes('候補：食堂'), `見出しに候補が出る: ${amb.title}`);
+  assert.ok(amb.reason.includes('食堂'), '理由に候補名が出る');
+  assert.ok(!flat.some(i => i.key === 140), '部屋でない面の候補は出さない');
+});

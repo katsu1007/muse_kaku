@@ -180,3 +180,39 @@ test('同点でない時：はっきり大きい床へは従来どおり名前�
   assert.ok(z, '大きい床のゾーンに名前が付く');
   assert.deepEqual(z.faces, [2]);
 });
+
+/* ===== 境界線の上の部屋名（2026-12-14、食堂の文字が境界線の真上にあった件） =====
+ * 文字が壁セルに落ちると種にできず名前が消えていた。近傍（0.5m以内）の領域を
+ * 候補にし、1つだけなら種にし、複数に割れる時は amb（要確認）に残す */
+
+test('境界線の上の名前：候補が2部屋に割れる時は決めず、両方のゾーンに amb が残る', () => {
+  const a = room(0, 0, 4, 3), b = room(4, 0, 4, 3);   /* x=4 の壁を共有 */
+  const diag = [];
+  const zones = computeZones({
+    segs: [...a.segs, ...b.segs],
+    faces: [F(1, a.face), F(2, b.face)],
+    texts: [{ t: '食堂', x: 4, y: 1.5 }],
+    doors: [],
+    diag
+  });
+  assert.ok(!zones.some(z => z.name === '食堂'), '割れた名前をどちらかのゾーンに決めてはいけない');
+  const ambZones = zones.filter(z => (z.amb || []).some(m => m.t === '食堂'));
+  assert.equal(ambZones.length, 2);
+  assert.ok(diag.some(d => d.t === '食堂' && d.nearAmb), 'diag に近傍候補の記録が残る');
+});
+
+test('境界線の上の名前：候補が1部屋だけならそのゾーンの名前になる', () => {
+  const a = room(0, 0, 4, 3);
+  const diag = [];
+  const zones = computeZones({
+    segs: [...a.segs],
+    faces: [F(1, a.face)],
+    texts: [{ t: '食堂', x: 0, y: 1.5 }],   /* 外壁の真上。外側には面が無い */
+    doors: [],
+    diag
+  });
+  const z = zones.find(z => z.name === '食堂');
+  assert.ok(z, '候補が1つだけの時は名前が付く');
+  assert.deepEqual(z.faces, [1]);
+  assert.ok(diag.some(d => d.t === '食堂' && d.near !== undefined), 'diag に近傍で拾った記録が残る');
+});

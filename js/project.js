@@ -1589,12 +1589,30 @@ function reviewCtx(p) {
   const roomFaces = new Set();
   (p.rooms || []).forEach(r => (r.faces || []).forEach(i => roomFaces.add(i)));
   const planFaces = d.plan.faces || [];
+  /* 名前の候補（amb）：文字が境界線の上にあって隣の区画と割れた名前。
+   * エンジンの面に付いた物と、ゾーンの amb（候補の領域のゾーンに残った物）を合わせる。
+   * ゾーンの amb は、そのゾーンで名前の無い一番大きい面にだけ付ける
+   * （ゾーンの面全部に出すと騒がしいため）。名前が既にある面には出さない */
+  const zoneAmbOf = new Map();
+  (d.zones || []).forEach(z => {
+    if (!z.amb || !z.amb.length) return;
+    const cand = (z.faces || []).map(i => planFaces.find(f => f.i === i)).filter(f => f && !f.name && !zoneNameOf.get(f.i));
+    if (!cand.length) return;
+    const big = cand.reduce((m, f) => (f.area || 0) > (m.area || 0) ? f : m, cand[0]);
+    const arr = zoneAmbOf.get(big.i) || [];
+    z.amb.forEach(a => { if (a && a.t && !arr.includes(a.t)) arr.push(a.t); });
+    zoneAmbOf.set(big.i, arr);
+  });
   const faces = judgeFacesOf(d).map(f => {
     const supp = !planFaces.includes(f);
     const poly = f.poly || [];
     const b = poly.length >= 3 ? [Math.min(...poly.map(q => q[0])), Math.min(...poly.map(q => q[1])), Math.max(...poly.map(q => q[0])), Math.max(...poly.map(q => q[1]))] : null;
+    const amb = [...new Set([...(f.amb || []).map(a => a && a.t).filter(Boolean), ...(zoneAmbOf.get(f.i) || [])])];
+    const faceName = f.name || (supp ? '' : (zoneNameOf.get(f.i) || ''));
+    /* 既にその名前が付いている面に、同じ候補を出さない（ゾーン側で種付けできた面など） */
+    const ambOut = amb.filter(t => t !== faceName);
     return { i: f.i, supp, judge: rj ? rj.map[f.i] : undefined, why: rj ? (rj.why[f.i] || []) : [], area: f.area || 0,
-      name: f.name || (supp ? '' : (zoneNameOf.get(f.i) || '')), b,
+      name: faceName, b, amb: ambOut.length ? ambOut : undefined,
       decision: faceDecision(R, f.i), off: !!((d.faceOff || {})[f.i]), inRoom: roomFaces.has(f.i) };
   });
   /* 開口の候補（js/openings.js の candidates）。v2 の区画に差し替えている間は、

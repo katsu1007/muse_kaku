@@ -204,10 +204,36 @@ export function computeZones({ segs = [], faces = [], texts = [], doors = [], ma
   const roomSeeds = new Map(), noteSeeds = new Map();
   const ambByComp = new Map();   /* 同点で移せなかった名前（候補の領域の番号→[{t,x,y}]）。ゾーンに amb として残す */
   for (const t of J.texts) {
-    const c = cellOf(t.x, t.y);
+    let c = cellOf(t.x, t.y);
+    let nearCell = -1;
+    if (c < 0 && classify(t.t) === 'room' && !SKIP_NAMES.has(t.t)) {
+      /* 文字が境界線の真上にあると壁セルに落ちて種にできない（食堂の文字が
+       * 境界線の真上にあった件）。近傍（0.5m以内）の領域を候補にする。
+       * 候補が1つだけならその領域の種にし、複数に割れる時は勝手に決めず
+       * amb（要確認）に残す。面が入っていない領域は候補にしない */
+      const R = Math.ceil(0.5 / CS), ccx = Math.floor((t.x - gx) / CS), ccy = Math.floor((t.y - gy) / CS);
+      const candMap = new Map();
+      for (let yy = ccy - R; yy <= ccy + R; yy++) for (let xx = ccx - R; xx <= ccx + R; xx++) {
+        if (xx < 0 || xx >= W || yy < 0 || yy >= H) continue;
+        const dd = Math.hypot(xx - ccx, yy - ccy); if (dd > R) continue;
+        const c2 = label[yy * W + xx];
+        if (c2 < 0 || !compFaces.get(c2)) continue;
+        const prev = candMap.get(c2);
+        if (!prev || dd < prev.d) candMap.set(c2, { area: areas[c2], d: dd, cell: yy * W + xx });
+      }
+      if (candMap.size === 1) {
+        const [[comp, v]] = [...candMap.entries()];
+        c = comp; nearCell = v.cell;
+        if (diag) diag.push({ t: t.t, x: t.x, y: t.y, near: comp, nearArea: Math.round(v.area * 100) / 100 });
+      } else if (candMap.size >= 2) {
+        for (const k of candMap.keys()) { if (!ambByComp.has(k)) ambByComp.set(k, []); ambByComp.get(k).push({ t: t.t, x: t.x, y: t.y }); }
+        if (diag) diag.push({ t: t.t, x: t.x, y: t.y, nearAmb: [...candMap.entries()].map(([k, v]) => ({ comp: k, area: Math.round(v.area * 100) / 100, d: Math.round(v.d * CS * 100) / 100 })) });
+        continue;
+      }
+    }
     if (c < 0) { if (diag && classify(t.t) === 'room' && !SKIP_NAMES.has(t.t)) diag.push({ t: t.t, x: t.x, y: t.y, dropped: 'outside' }); continue; }
     if (classify(t.t) === 'room' && !SKIP_NAMES.has(t.t)) {
-      let comp = c, cell = Math.floor((t.y - gy) / CS) * W + Math.floor((t.x - gx) / CS);
+      let comp = c, cell = nearCell >= 0 ? nearCell : Math.floor((t.y - gy) / CS) * W + Math.floor((t.x - gx) / CS);
       /* 小さい囲みの中の名前は、その名前が指す大きな床の種にする。
        * 条件：自分の領域が10㎡未満／移す先が3倍以上大きい／移す先が0.8m以内に接している */
       if (!(areas[c] >= 3 && compFaces.get(c)) || areas[c] < 10) {

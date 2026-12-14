@@ -538,14 +538,18 @@ export function buildReviewQueue(ctx) {
     if (f.decision) { done.push({ kind: 'face', key: f.i, state: faceState(f), decision: f.decision, title: f.name || `区画 ${f.i}` }); continue; }
     if (f.off || f.inRoom) continue;
     if (f.supp && f.judge !== 'room' && f.judge !== 'hold') { if (f.judge === 'unknown') dropped++; continue; }   // 補足は部屋らしい物だけ（不明な断片は数えない）
-    const st = faceState(f);
-    if (!st) continue;
+    const base = faceState(f);
+    if (!base) continue;
+    /* 名前の候補（amb）：文字が境界線の上にあって隣の区画と割れた名前。
+     * 確定の区画でも要確認として候補付きで出す（未確定を確定しない） */
+    const amb = (f.amb || []).filter(Boolean);
+    const st = amb.length ? 'check' : base;
     if (!f.supp && st === 'confirmed') continue;   // 確定の区画は今までどおりタップで部屋にする（キューに出さない）
     items.push({
       kind: 'face', key: f.i, state: st, b: f.b || null, area: f.area || 0, supp: !!f.supp, money: false,
-      title: f.name || (f.supp ? `補足区画 ${f.i}` : `区画 ${f.i}`),
-      reason: faceReason(f), counter: (f.why || []).includes('ラベル帯') ? '表の一部かもしれません' : '',
-      sig: ['face', st, f.supp ? 'supp' : 'eng', f.judge || '', (f.why || []).join('+')].join('|'),
+      title: (f.name || (f.supp ? `補足区画 ${f.i}` : `区画 ${f.i}`)) + (amb.length ? `（候補：${amb.join('・')}）` : ''),
+      reason: amb.length ? `名前の候補「${amb.join('・')}」が隣の区画と割れています。文字が境界線の上にあるため、どちらか決められません` : faceReason(f), counter: (f.why || []).includes('ラベル帯') ? '表の一部かもしれません' : '',
+      sig: ['face', st, f.supp ? 'supp' : 'eng', f.judge || '', (f.why || []).join('+')].join('|') + (amb.length ? '|amb:' + amb.join('+') : ''),
     });
   }
   /* 開口の候補（js/openings.js の candidates）。数量には触らない提案で、種類を

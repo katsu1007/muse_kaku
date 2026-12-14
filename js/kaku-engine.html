@@ -2002,13 +2002,26 @@ function rgCompute0(X){
   const byLab=new Map(faces.map(f=>[f.lab,f]));
   // 図面の文字（部屋名・天井高・窓・ドア）を区画に割り当てる
   const owner=(X,Y)=>byLab.get(labOf(X,Y));
+  const roomNameOf=t=>t.t.normalize("NFKC").replace(/[ｦ-ﾟ]/g,"").replace(JO_RE,"").replace(/CH\s*[=＝:：]?\s*[≒≈]?\s*\d+(?:\.\d+)?/i,"").replace(/[（(][^）)]*[）)]/g,"").replace(/\s+/g," ").trim();
   (RG.texts||[]).forEach(t=>{const n=norm(t.t).replace(/\s+/g,"");const X=t.x*M,Y=t.y*M;let o=owner(X,Y);
     if(!o&&n.length<=14&&ROOM_RE.test(n)){  // 部屋の外に書いて、引き出し線で指している
       RG.segs.forEach(s=>{if(o)return;const a=[s[1]*M,s[2]*M],b=[s[3]*M,s[4]*M];const da=Math.hypot(a[0]-X,a[1]-Y),db=Math.hypot(b[0]-X,b[1]-Y);
         if(Math.min(da,db)>1.2)return;const far=da<db?b:a;const f2=owner(far[0],far[1]);if(f2)o=f2})}
+    if(!o&&n.length<=8&&ROOM_RE.test(n)&&!/(平面図|立面図|断面図|詳細図|配置図|伏図)/.test(n)&&!/^※/.test(n)){  /* 文字が境界線の真上にあると線セルに落ちて名前が付かない（食堂の文字の件）。
+      長い文字と図面タイトル（「…食堂棟 2階 平面図」など）は対象にしない（近くの面にタイトルが名前として付くのを防ぐ）。
+      近傍（0.5m以内）の区画を候補にする。候補が1つだけならその区画に名前を付け、
+      複数に割れる時は勝手に決めず amb（要確認の候補）として残す。
+      200㎡を超える大枠は候補にしない（図全体の輪に名前を付けないため） */
+      const gx=Math.floor((X-ox)/c),gy=Math.floor((Y-oy)/c),R=Math.max(1,Math.ceil(0.5/c)),cand=new Map();
+      for(let yy=gy-R;yy<=gy+R;yy++)for(let xx=gx-R;xx<=gx+R;xx++){
+        if(xx<0||yy<0||xx>=W||yy>=H||Math.hypot(xx-gx,yy-gy)>R)continue;
+        const l=lab[yy*W+xx];if(l<=0)continue;const f=byLab.get(root(l));
+        if(f&&f.area<=200)cand.set(f.lab,f)}
+      if(cand.size===1)o=[...cand.values()][0];
+      else if(cand.size>=2){const nm=roomNameOf(t);if(nm)cand.forEach(f=>{f.amb=f.amb||[];if(!f.amb.some(a=>a.t===nm))f.amb.push({t:nm})});return}}
     if(!o)return;
     if(n.length<=14&&ROOM_RE.test(n)){  /* つながった区画に部屋名が2つ以上あれば「客席・通路」のように並べる */
-      const nm=t.t.normalize("NFKC").replace(/[ｦ-ﾟ]/g,"").replace(JO_RE,"").replace(/CH\s*[=＝:：]?\s*[≒≈]?\s*\d+(?:\.\d+)?/i,"").replace(/[（(][^）)]*[）)]/g,"").replace(/\s+/g," ").trim();
+      const nm=roomNameOf(t);
       if(!o.name)o.name=nm;else if(!o.touched&&!o.name.split("・").includes(nm)&&o.name.split("・").length<3)o.name+="・"+nm}
     const m=n.match(CH_RE);if(m&&o.h===""){let v=+m[1];if(v>100)v=v/1000;if(v>=1.5&&v<=5)o.h=r2n(v)}
     if(!o.touched&&n.length<=14&&!ROOM_RE.test(n)){if(WIN_RE.test(n))o.win++;else if(DOOR_RE.test(n))o.door++}});
@@ -3556,7 +3569,7 @@ window.KakuEngine={
     let gsegs=[];RG.segs.forEach(s=>{if(!/基準線|通り?[芯心]|GRID/i.test(s[0])||s[7]!=null)return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);gsegs.push([a[0],a[1],b[0],b[1]])});
     if(gsegs.length>2000)gsegs=gsegs.slice(0,2000);
     const faces=RG.faces.map((f,i)=>{let pts=null;try{pts=rgFacePoly(f)}catch(e){}if(pts)pts=pts.map(p=>KAKU_rerot(p,M));let peri=0;if(pts)for(let k=0;k<pts.length;k++){const a=pts[k],b=pts[(k+1)%pts.length];peri+=Math.hypot(b[0]-a[0],b[1]-a[1])}
-      return{i,name:f.name||"",area:+f.area||0,peri:+peri.toFixed(3),ch:+f.h>0?+f.h:0,poly:pts}}).filter(f=>f.poly);
+      return{i,name:f.name||"",area:+f.area||0,peri:+peri.toFixed(3),ch:+f.h>0?+f.h:0,poly:pts,amb:f.amb||undefined}}).filter(f=>f.poly);
     /* 図面の見出し（「1階平面図」「2F」など）：階の名前を付けるのに使う */
     const FL=/(?:(?:B|地下)\s*[0-9]+|[0-9]+|[一二三四五六七八九十]+|R|PH)\s*(?:階|FL|F)/;
     const titles=[];(RG.texts||[]).forEach(t=>{const n=norm(String(t.t||"")).replace(/\s+/g,"");if(!n||n.length>16||!FL.test(n))return;const q=KAKU_rerot([t.x*M,t.y*M],M);titles.push({t:n,x:+q[0].toFixed(3),y:+q[1].toFixed(3)})});
