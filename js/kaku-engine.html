@@ -1761,6 +1761,52 @@ function rgPlan3d(){
   rooms.forEach(r=>{r.poly=r.poly.map(([x,z])=>[Math.round((x-x0)*1000)/1000,Math.round((z-z0)*1000)/1000])});
   return {kind:"plan3d",v:1,name:(J().name||"図面")+"（図面から）",ceilTypes:{a:{name:"天井",short:"天井",c:"#eeede8",p:"grid",s:0.455,s2:0.91}},rooms,zones:[],items:[]};
 }
+/* 通り芯レイヤーの壁線の救済：完成図面などで外壁・間仕切りの二重線が通り芯レイヤーに
+   描かれていることがある（岡崎工場 食堂リニューアル：更衣室(女）の東壁だけ通り芯にあり、
+   区画が閉じなかった。外壁の二重線全体が通り芯レイヤーだった）。
+   通り芯の実線のうち、壁の二重線らしい平行ペア（間1.5〜40cm・重なりが0.5m以上で
+   短い方の半分以上・両方0.5m以上）だけを境界に戻す。単独の通り芯線・点線・円弧の弦は
+   戻さない（本物の通り芯は単独で引くため）。返すのは RG.segs の番号の集まり。
+   グループのON/OFFや SKIP_LAYER の決めは変えない */
+function rgGridRescue(){
+  const out=new Set();if(!RG||!RG.segs)return out;
+  const M=rgM(),on=new Set(RG.groups.filter(g=>g.on).map(g=>g.key));
+  const GRID_RE=/基準線|通り?[芯心]|GRID/i;
+  const cand=[];
+  RG.segs.forEach((s,i)=>{
+    if(on.has(gkey(s))||s[7]!=null)return;
+    if(!GRID_RE.test(s[0])||/点線/.test(s[0]))return;
+    if(RG.autoHatch&&RG.hatch&&RG.hatch.has(i))return;
+    const x1=s[1]*M,y1=s[2]*M,x2=s[3]*M,y2=s[4]*M,L=Math.hypot(x2-x1,y2-y1);
+    if(L<0.5)return;
+    cand.push({i,x1,y1,x2,y2,L,ux:(x2-x1)/L,uy:(y2-y1)/L});
+  });
+  if(cand.length<2)return out;
+  /* 速さのため：線の外枠を0.4m広げた範囲で引ける表（1mのマス） */
+  const CS=1,cell=new Map();
+  const boxOf=(c,pad)=>[Math.floor((Math.min(c.x1,c.x2)-pad)/CS),Math.floor((Math.max(c.x1,c.x2)+pad)/CS),
+    Math.floor((Math.min(c.y1,c.y2)-pad)/CS),Math.floor((Math.max(c.y1,c.y2)+pad)/CS)];
+  cand.forEach((c,k)=>{const [a,b,d,e]=boxOf(c,0.4);
+    if((b-a+1)*(e-d+1)>4000)return;
+    for(let gx=a;gx<=b;gx++)for(let gy=d;gy<=e;gy++){
+      const key=gx+","+gy;let v=cell.get(key);if(!v){v=[];cell.set(key,v)}v.push(k)}});
+  cand.forEach((A,k)=>{const [a,b,d,e]=boxOf(A,0);
+    if((b-a+1)*(e-d+1)>4000)return;
+    const seen=new Set();
+    for(let gx=a;gx<=b;gx++)for(let gy=d;gy<=e;gy++)for(const j of cell.get(gx+","+gy)||[]){
+      if(j<=k||seen.has(j))continue;seen.add(j);
+      const B=cand[j];
+      if(Math.abs(A.ux*B.uy-A.uy*B.ux)>0.05)continue;
+      const dist=Math.abs((B.x1-A.x1)*A.uy-(B.y1-A.y1)*A.ux);
+      if(dist<0.015||dist>0.40)continue;
+      const t=(x,y)=>(x-A.x1)*A.ux+(y-A.y1)*A.uy;
+      const b0=t(B.x1,B.y1),b1=t(B.x2,B.y2);
+      const ov=Math.min(A.L,Math.max(b0,b1))-Math.max(0,Math.min(b0,b1));
+      if(ov<0.5||ov<Math.min(A.L,B.L)*0.5)continue;
+      out.add(A.i);out.add(B.i);
+    }});
+  return out;
+}
 function rgInit(entry){
   entry=KAKU_derot(entry);
   const segs=entry.geo.segs;const g={};
@@ -1783,6 +1829,7 @@ function rgInit(entry){
   RG={segs,arcs:entry.geo.arcs||[],texts:entry.texts,unit,scale,scaleGuess:scale,unitEst,gap:1.8,zoom:1,autoHatch:true,autoDoor:true,
     groups:Object.values(g).sort((a,b)=>b.len-a.len).map(x=>({...x,on:!SKIP_LAYER.test(x.layer)})),faces:[],msg:""};
   RG.hatch=findHatch(segs);
+  RG.gridRescue=rgGridRescue();
   rgBoothSetup();
 }
 /* トイレブース・パーティションのレイヤー：部屋の壁には使わず、ブースの数だけ数える */
@@ -1809,7 +1856,7 @@ function rgCompute(){rgCompute0(null);
 function rgCompute0(X){
   const M=rgM(),on=new Set(RG.groups.filter(g=>g.on).map(g=>g.key));
   const doors=RG.autoDoor?findDoors(RG.segs,RG.arcs,M):new Set();
-  const segs=[];RG.segs.forEach((s,i)=>{if(!on.has(gkey(s)))return;if(RG.autoHatch&&RG.hatch.has(i))return;if(doors.has(i))return;if(RG.segOff&&RG.segOff.has(i))return;segs.push([s[1]*M,s[2]*M,s[3]*M,s[4]*M])});
+  const segs=[];RG.segs.forEach((s,i)=>{if(!on.has(gkey(s))&&!(RG.gridRescue&&RG.gridRescue.has(i)))return;if(RG.autoHatch&&RG.hatch.has(i))return;if(doors.has(i))return;if(RG.segOff&&RG.segOff.has(i))return;segs.push([s[1]*M,s[2]*M,s[3]*M,s[4]*M])});
   if(RG.segOff&&RG.segOff.extra)RG.segOff.extra.forEach(e=>segs.push(e.slice()));   // 新しい読み取り（試し）：吹き抜けの線の無い辺に足す見えない線
   RG.used=segs.length;RG.nHatch=RG.autoHatch?RG.hatch.size:0;RG.nDoor=doors.size;
   /* 出入口をふさぐ：壁の端（線が途切れた所、または壁の厚み分の短い線＝小口のある角）どうしを、
@@ -2042,7 +2089,7 @@ function rgRender(){
   const box=$("impList");$("impStatus").textContent=RG.msg;
   const M=rgM(),on=new Set(RG.groups.filter(g=>g.on).map(g=>g.key));
   const doorsX=RG.autoDoor?findDoors(RG.segs,RG.arcs,M):new Set();
-  const segs=[],segsOff=[];RG.segs.forEach((s,i)=>{if(!on.has(gkey(s)))return;((RG.autoHatch&&RG.hatch.has(i))||doorsX.has(i)?segsOff:segs).push(s)});
+  const segs=[],segsOff=[];RG.segs.forEach((s,i)=>{if(!on.has(gkey(s))&&!(RG.gridRescue&&RG.gridRescue.has(i)))return;((RG.autoHatch&&RG.hatch.has(i))||doorsX.has(i)?segsOff:segs).push(s)});
   let [x0,y0,x1,y1]=RG.ext||[0,0,1,1];if(!RG.ext){x0=Infinity;y0=Infinity;x1=-Infinity;y1=-Infinity;RG.segs.forEach(s=>{x0=Math.min(x0,s[1]*M,s[3]*M);x1=Math.max(x1,s[1]*M,s[3]*M);y0=Math.min(y0,s[2]*M,s[4]*M);y1=Math.max(y1,s[2]*M,s[4]*M)})}
   const w=(x1-x0)||1,h=(y1-y0)||1,pad=Math.max(w,h)*0.02,fs=Math.max(w,h)/42;
   const step=Math.ceil(segs.length/7000)||1;
@@ -3560,13 +3607,13 @@ window.KakuEngine={
     return {rooms,message:RG?.msg||imp.msg||"読み込み完了",geometry:!!(RG&&RG.faces&&RG.faces.length)};
   },
   plan(){if(!RG||!RG.faces||!RG.faces.length)return null;const M=rgM(),on=new Set(RG.groups.filter(g=>g.on).map(g=>g.key));
-    let segs=[];RG.segs.forEach((s,i)=>{if(!on.has(gkey(s)))return;if(RG.autoHatch&&RG.hatch&&RG.hatch.has(i))return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);segs.push([a[0],a[1],b[0],b[1]])});
+    let segs=[];RG.segs.forEach((s,i)=>{if(!on.has(gkey(s))&&!(RG.gridRescue&&RG.gridRescue.has(i)))return;if(RG.autoHatch&&RG.hatch&&RG.hatch.has(i))return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);segs.push([a[0],a[1],b[0],b[1]])});
     /* 線は間引かない（間引くと壁が途切れて見え、扉の無い開口を多く見つけてしまう。kaku_generation で変更） */
     /* 点線の線（部屋の区画には使わない）は、表示用に点線のまま渡す。通り芯（基準線）は描かない */
     let dsegs=[];RG.segs.forEach(s=>{if(on.has(gkey(s))||!/\(点線\)/.test(s[0])||/基準線|通り?[芯心]|GRID/i.test(s[0]))return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);dsegs.push([a[0],a[1],b[0],b[1]])});
     if(dsegs.length>4000){const st=Math.ceil(dsegs.length/4000);dsegs=dsegs.filter((_,i)=>i%st===0)}
     /* 通り芯（基準線）は別にして渡す。ふだんは描かず、ボタンで出す（部屋の区画には使わない） */
-    let gsegs=[];RG.segs.forEach(s=>{if(!/基準線|通り?[芯心]|GRID/i.test(s[0])||s[7]!=null)return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);gsegs.push([a[0],a[1],b[0],b[1]])});
+    let gsegs=[];RG.segs.forEach((s,i)=>{if(!/基準線|通り?[芯心]|GRID/i.test(s[0])||s[7]!=null||(RG.gridRescue&&RG.gridRescue.has(i)))return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);gsegs.push([a[0],a[1],b[0],b[1]])});
     if(gsegs.length>2000)gsegs=gsegs.slice(0,2000);
     const faces=RG.faces.map((f,i)=>{let pts=null;try{pts=rgFacePoly(f)}catch(e){}if(pts)pts=pts.map(p=>KAKU_rerot(p,M));let peri=0;if(pts)for(let k=0;k<pts.length;k++){const a=pts[k],b=pts[(k+1)%pts.length];peri+=Math.hypot(b[0]-a[0],b[1]-a[1])}
       return{i,name:f.name||"",area:+f.area||0,peri:+peri.toFixed(3),ch:+f.h>0?+f.h:0,poly:pts,amb:f.amb||undefined}}).filter(f=>f.poly);
