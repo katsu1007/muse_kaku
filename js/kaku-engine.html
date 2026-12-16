@@ -1410,7 +1410,7 @@ function norm(s){
 function dxfTextPos(str){return dxfRead(str).texts.map(t=>({t:t.t,x:t.x,y:t.y}))}
 const ROOM_RE=/(厨房|調理場|洗い場|洗場|客席|客室|食堂|ホール|カウンター|パントリー|食品庫|冷蔵室|冷凍室|冷蔵庫|冷凍庫|プレハブ|仕込|下処理|ストック|バックヤード|ゴミ置|ごみ置|機械室|電気室|ロッカー|休憩|更衣|更衣室|休憩室|事務室|控室|通路|LDK|L・?D・?K|DK|LD|リビング|ダイニング|キッチン|台所|洋室|和室|寝室|主寝室|子供室|子ども室|書斎|納戸|WIC|W\.?I\.?C|ウォークイン|ｸﾛｰｾﾞｯﾄ|クローゼット|玄関|ホール|廊下|トイレ|便所|WC|洗面|脱衣|浴室|ユニットバス|居間|応接|事務所|店舗|倉庫|物入|押入|納戸|和洋室|個室|^K$)/i;
 const JO_RE=/(\d+(?:\.\d+)?)\s*(帖|畳|[Jj](?![A-Za-z]))/;
-const CH_RE=/CH\s*[=＝:：]?\s*[≒≈]?\s*(\d+(?:\.\d+)?)/i; /* 「CH≒2400」「CH：2400」も読む。天井高は 1.5〜5m の時だけ使う（違う数字を天井高にしない） */
+const CH_RE=/CH\s*[=＝:：]?\s*[≒≈]?\s*([\d,]+(?:\.\d+)?)/i; /* 「CH≒2400」「CH：2400」「CH=2,700」も読む（カンマは換算前に除く）。天井高は 1.5〜5m の時だけ使う（違う数字を天井高にしない） */
 const WIN_RE=/(AW|SW|WW|FIX|窓|引違|すべり出し|縦すべり|上げ下げ)/i;
 const DOOR_RE=/(WD|SD|AD|ドア|扉|開き戸|引戸|引き戸|片開|親子)/i;
 const SKIP_LAYER=/(寸法|文字|注記|DIM|TEXT|TXT|図枠|枠|ハッチ|HATCH|家具|設備|通り芯|中心|補助|植栽|タイル|土間|目地|床仕上|基準線|点線|^Defpoints$)/i;
@@ -1445,7 +1445,7 @@ function findRooms(texts,geo,unitHint){
   const seen=new Set();const uniq=rooms.filter(r=>{if(!r.face)return true;const k=r.face.length+"|"+r.area;if(seen.has(k))return false;seen.add(k);return true});
   // 天井高・窓・ドアを、近い部屋に割り当てる
   const owner=pt=>{let b=null,bd=Infinity;uniq.forEach(r=>{if(r.face&&pip(pt,r.face)){b=r;bd=-1}else if(bd>=0){const d=Math.hypot(pt[0]-r.pt[0],pt[1]-r.pt[1]);if(d<bd){bd=d;b=r}}});return bd>=0&&bd*f>1.5?null:b};
-  tx.forEach(t=>{const m=t.n.match(CH_RE);if(m){const r=owner([t.x,t.y]);if(r){let v=+m[1];v=v>100?v/1000:v;if(v>=1.5&&v<=5)r.h=r2n(v)}}
+  tx.forEach(t=>{const m=t.n.match(CH_RE);if(m){const r=owner([t.x,t.y]);if(r){let v=+m[1].replace(/,/g,"");v=v>100?v/1000:v;if(v>=1.5&&v<=5)r.h=r2n(v)}}
     if(t.n.length<=14&&!ROOM_RE.test(t.n)){if(WIN_RE.test(t.n)){const r=owner([t.x,t.y]);if(r)r.win++}else if(DOOR_RE.test(t.n)){const r=owner([t.x,t.y]);if(r)r.door++}}});
   return {rooms:uniq,unit};
 }
@@ -1507,6 +1507,52 @@ const SCALES=[1,10,20,25,30,50,60,100,150,200,250,300,500];
 const gkey=s=>s[0]+"|"+(s[5]??"")+"|"+(s[6]??"");
 function rgUnitF(){return RG.unit==="m"?1:RG.unit==="cm"?0.01:RG.unit==="dm"?0.1:0.001}
 function rgM(){return rgUnitF()*(+RG.scale||1)}
+/* 寸法線の見分け（js/dimline.js と同じ決め。エンジン内蔵のため写し）。
+ * 寸法線は家具の接触判定でだけ無視する：机の角から寸法線が出ていると机の集まりが
+ * 壁の集まりとつながって外せなくなるため（大天工業1Fで実測、机8台）。
+ * 線プールからは外さない（面生成から外すと部屋面積が下がった実測がある）。
+ * A: 純数値テキスト（300mm以上）と長さが一致（許容 max(0.03m,2%)）し中点が文字から
+ *    0.6m以内の水平/垂直線のうち最も近い1本。B: Aと同一直線上の重なり。
+ *    C: 端部のティック（0.45m以下、0.1m超は寸法線に垂直な物だけ）。
+ * ids は対象の RG.segs 番号。返すのは寸法線の RG.segs 番号の集まり */
+function rgDimLines(ids){
+  const M=rgM(),dim=new Set(),nums=[];
+  (RG.texts||[]).forEach(t=>{const s=norm(String(t.t||"")).replace(/[\s,，]/g,"");if(!/^\d+$/.test(s))return;const v=+s;if(v>=300)nums.push({v,x:t.x*M,y:t.y*M})});
+  if(!nums.length)return dim;
+  const hv=[];ids.forEach(i=>{const s=RG.segs[i],x1=s[1]*M,y1=s[2]*M,x2=s[3]*M,y2=s[4]*M;
+    if(Math.abs(y2-y1)>=0.01&&Math.abs(x2-x1)>=0.01)return;
+    hv.push({i,x1,y1,x2,y2,l:Math.hypot(x2-x1,y2-y1),mx:(x1+x2)/2,my:(y1+y2)/2,h:Math.abs(y2-y1)<0.01})});
+  if(!hv.length)return dim;
+  const byLen=hv.slice().sort((a,b)=>a.l-b.l);
+  nums.forEach(n=>{const want=n.v/1000,tol=Math.max(0.03,want*0.02);let lo=0,hi=byLen.length;
+    while(lo<hi){const m=(lo+hi)>>1;if(byLen[m].l<want-tol)lo=m+1;else hi=m}
+    let best=null,bd=Infinity;
+    for(let k=lo;k<byLen.length&&byLen[k].l<=want+tol;k++){const c=byLen[k],d=Math.hypot(c.mx-n.x,c.my-n.y);
+      if(d<=0.6&&d<bd){best=c;bd=d}}
+    if(best)dim.add(best.i)});
+  if(!dim.size)return dim;
+  const base=hv.filter(c=>dim.has(c.i));
+  hv.forEach(c=>{if(dim.has(c.i))return;
+    for(const b of base){
+      if(c.h&&b.h&&Math.abs(c.y1-b.y1)<=0.02){
+        if(Math.min(Math.max(c.x1,c.x2),Math.max(b.x1,b.x2))-Math.max(Math.min(c.x1,c.x2),Math.min(b.x1,b.x2))>0.05){dim.add(c.i);break}
+      }else if(!c.h&&!b.h&&Math.abs(c.x1-b.x1)<=0.02){
+        if(Math.min(Math.max(c.y1,c.y2),Math.max(b.y1,b.y2))-Math.max(Math.min(c.y1,c.y2),Math.min(b.y1,b.y2))>0.05){dim.add(c.i);break}
+      }}});
+  const ends=[];hv.forEach(c=>{if(dim.has(c.i))ends.push([c.x1,c.y1,c.h],[c.x2,c.y2,c.h])});
+  const cell=new Map(),ck=(x,y)=>Math.round(x/0.05)+","+Math.round(y/0.05);
+  ends.forEach(e=>{const k=ck(e[0],e[1]);if(!cell.has(k))cell.set(k,[]);cell.get(k).push(e)});
+  ids.forEach(i=>{if(dim.has(i))return;const s=RG.segs[i],x1=s[1]*M,y1=s[2]*M,x2=s[3]*M,y2=s[4]*M,l=Math.hypot(x2-x1,y2-y1);
+    if(!(l>0)||l>0.45)return;
+    const hh=Math.abs(y2-y1)<0.01,vv=Math.abs(x2-x1)<0.01;
+    for(const [x,y] of [[x1,y1],[x2,y2]]){
+      const ax=Math.round(x/0.05),ay=Math.round(y/0.05);let hit=false;
+      for(let gx=ax-1;gx<=ax+1&&!hit;gx++)for(let gy=ay-1;gy<=ay+1&&!hit;gy++)
+        for(const e of cell.get(gx+","+gy)||[])
+          if(Math.abs(x-e[0])<=0.05&&Math.abs(y-e[1])<=0.05&&(l<=0.1||(e[2]&&vv)||(!e[2]&&hh))){hit=true;break}
+      if(hit){dim.add(i);return}}});
+  return dim;
+}
 /* 新しい読み取り（試し）用：壁らしくない1本線（机・椅子・テーブル・器具・吹き抜けの×など）を探す（kaku_generation で追加）
    壁はふつう平行な2本線（間 1.5〜40cm）で描く。相方のいない線は、両端が壁につながっている物（柱の面・壁の端の小口）だけ残す。
    2本線の壁が少ない図面（1本線で壁を描く図面）では何もしない。返すのは RG.segs の番号の集まり。今の読み取りは変えない */
@@ -1514,6 +1560,10 @@ function rgSingleLines(){
   const M=rgM(),on=new Set(RG.groups.filter(g=>g.on).map(g=>g.key)),ids=[];
   RG.segs.forEach((s,i)=>{if(!on.has(gkey(s)))return;if(RG.autoHatch&&RG.hatch&&RG.hatch.has(i))return;ids.push(i)});
   const N=ids.length;if(N<20)return new Set();
+  /* 寸法線は両端接続の残しと集まりの橋では無視する（接触判定でだけ無視）。
+     相方判定では無視しない：ブース幅の寸法線が実仕切りと平行ペアになって扉の開口を
+     ふさいでいる図面（三井屋）で、無視すると男女トイレの面が合体したため（2026-12-16実測） */
+  const dim=rgDimLines(ids);
   const X1=new Float64Array(N),Y1=new Float64Array(N),X2=new Float64Array(N),Y2=new Float64Array(N),L=new Float64Array(N),UX=new Float64Array(N),UY=new Float64Array(N);
   for(let k=0;k<N;k++){const s=RG.segs[ids[k]];X1[k]=s[1]*M;Y1[k]=s[2]*M;X2[k]=s[3]*M;Y2[k]=s[4]*M;const l=Math.hypot(X2[k]-X1[k],Y2[k]-Y1[k]);L[k]=l;UX[k]=l?(X2[k]-X1[k])/l:0;UY[k]=l?(Y2[k]-Y1[k])/l:0}
   /* 線の外枠で引ける表（1m のマス） */
@@ -1533,9 +1583,9 @@ function rgSingleLines(){
   if(!(tl>0)||pl/tl<0.3)return new Set();   // 2本線の壁の図面ではない
   /* 両端が壁（残す線）に付いている1本線は残す（柱の面・壁の端の小口）。くり返して広げる */
   const keep=paired.slice(),TOL=0.03;
-  const touches=(x,y,k)=>{for(const j of near(k)){if(j===k||!keep[j])continue;const dx=X2[j]-X1[j],dy=Y2[j]-Y1[j],l2=dx*dx+dy*dy;let t=l2?((x-X1[j])*dx+(y-Y1[j])*dy)/l2:0;t=Math.max(0,Math.min(1,t));
+  const touches=(x,y,k)=>{for(const j of near(k)){if(j===k||!keep[j]||dim.has(ids[j]))continue;const dx=X2[j]-X1[j],dy=Y2[j]-Y1[j],l2=dx*dx+dy*dy;let t=l2?((x-X1[j])*dx+(y-Y1[j])*dy)/l2:0;t=Math.max(0,Math.min(1,t));
     if(Math.hypot(x-X1[j]-t*dx,y-Y1[j]-t*dy)<=TOL)return true}return false};
-  for(let it=0;it<3;it++){let ch=false;for(let k=0;k<N;k++){if(keep[k]||!(L[k]>0.02)||L[k]>1.2)continue;if(touches(X1[k],Y1[k],k)&&touches(X2[k],Y2[k],k)){keep[k]=1;ch=true}}if(!ch)break}
+  for(let it=0;it<3;it++){let ch=false;for(let k=0;k<N;k++){if(keep[k]||dim.has(ids[k])||!(L[k]>0.02)||L[k]>1.2)continue;if(touches(X1[k],Y1[k],k)&&touches(X2[k],Y2[k],k)){keep[k]=1;ch=true}}if(!ch)break}
   /* 家具のかたまりを外す：壁は建物じゅうでつながっている。机・テーブル・椅子は壁から離れて置いた小さいかたまり（2本線で描いてあっても）。
      残す線どうしを「端が相手の線に3cm以内で付いている」でつなぎ、どこにもつながらない差し渡し6m未満のかたまりは外す（kaku_generation で追加） */
   {const par=new Int32Array(N);for(let k=0;k<N;k++)par[k]=k;const fd=k=>{while(par[k]!==k){par[k]=par[par[k]];k=par[k]}return k};
@@ -2049,7 +2099,7 @@ function rgCompute0(X){
   const byLab=new Map(faces.map(f=>[f.lab,f]));
   // 図面の文字（部屋名・天井高・窓・ドア）を区画に割り当てる
   const owner=(X,Y)=>byLab.get(labOf(X,Y));
-  const roomNameOf=t=>t.t.normalize("NFKC").replace(/[ｦ-ﾟ]/g,"").replace(JO_RE,"").replace(/CH\s*[=＝:：]?\s*[≒≈]?\s*\d+(?:\.\d+)?/i,"").replace(/[（(][^）)]*[）)]/g,"").replace(/\s+/g," ").trim();
+  const roomNameOf=t=>t.t.normalize("NFKC").replace(/[ｦ-ﾟ]/g,"").replace(JO_RE,"").replace(/CH\s*[=＝:：]?\s*[≒≈]?\s*[\d,]+(?:\.\d+)?/i,"").replace(/[（(][^）)]*[）)]/g,"").replace(/\s+/g," ").trim();
   (RG.texts||[]).forEach(t=>{const n=norm(t.t).replace(/\s+/g,"");const X=t.x*M,Y=t.y*M;let o=owner(X,Y);
     if(!o&&n.length<=14&&ROOM_RE.test(n)){  // 部屋の外に書いて、引き出し線で指している
       RG.segs.forEach(s=>{if(o)return;const a=[s[1]*M,s[2]*M],b=[s[3]*M,s[4]*M];const da=Math.hypot(a[0]-X,a[1]-Y),db=Math.hypot(b[0]-X,b[1]-Y);
@@ -2070,7 +2120,7 @@ function rgCompute0(X){
     if(n.length<=14&&ROOM_RE.test(n)){  /* つながった区画に部屋名が2つ以上あれば「客席・通路」のように並べる */
       const nm=roomNameOf(t);
       if(!o.name)o.name=nm;else if(!o.touched&&!o.name.split("・").includes(nm)&&o.name.split("・").length<3)o.name+="・"+nm}
-    const m=n.match(CH_RE);if(m&&o.h===""){let v=+m[1];if(v>100)v=v/1000;if(v>=1.5&&v<=5)o.h=r2n(v)}
+    const m=n.match(CH_RE);if(m&&o.h===""){let v=+m[1].replace(/,/g,"");if(v>100)v=v/1000;if(v>=1.5&&v<=5)o.h=r2n(v)}
     if(!o.touched&&n.length<=14&&!ROOM_RE.test(n)){if(WIN_RE.test(n))o.win++;else if(DOOR_RE.test(n))o.door++}});
   /* 図枠の内側（建物の外）を区画にしない：名前がなく、図面の端まで広がり、ほかの区画を2つ以上かこんでいる所 */
   if(faces.length>2){const bb=new Map(faces.map(f=>[f.lab,[Infinity,Infinity,-Infinity,-Infinity]]));

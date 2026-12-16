@@ -41,12 +41,29 @@ function doorPartShare(segs, dr) {
  * cornerArc/medRel は大きさに依らない形の特徴、sw.70 の材料：
  * cornerArc＝外形の四隅（25%×25%）にある短い線の長さ割合（角の丸みの材料）、
  * medRel＝線の長さの中央値÷外形の長辺（線の粗さの材料）） */
-export function detectFurniture(segs, fixtures = [], doors = []) {
-  const S = (segs || []).filter(s => s && s.length >= 4 && (Math.abs(s[2] - s[0]) > 1e-9 || Math.abs(s[3] - s[1]) > 1e-9));
+export function detectFurniture(segs, fixtures = [], doors = [], opts = {}) {
+  /* opts.dimSegs：寸法線の番号の集まり（js/dimline.js、segs の番号）。
+   * 寸法線は集まりの橋にしない。机の角から寸法線が出ていると、机が壁の巨大な
+   * 集まりに飲み込まれて候補から落ちるため（大天1Fで実測）。
+   * ただし寸法線を線ごと除くと、長辺が寸法線と重なって描かれたカウンター
+   * （江南 986×6490、長辺2本が「6,490」「6,350」の寸法線）が壊れて候補から
+   * 消え、候補の中の寸法線が数えていた dividers も減って机 hit が落ちた
+   * （日本モウルド 930×2648、2026-12-16 実測）。そこで寸法線は線として残し、
+   * 集まり分けでだけ橋にしない。両端が同じ集まりに触れる寸法線（家具の辺）と、
+   * 家具サイズに収まる範囲で2つの集まりをつなぐ寸法線（カウンターの長辺）だけ、
+   * 後からその集まりの線として取り込む。壁の巨大な集まりとはつながない。
+   * 線プール自体は変えない（ここで扱うのは家具の集まり分けの中だけ） */
+  const dimSegs = (opts && opts.dimSegs) || null;
+  const S = [], isDim = [];
+  (segs || []).forEach((s, i) => {
+    if (s && s.length >= 4 && (Math.abs(s[2] - s[0]) > 1e-9 || Math.abs(s[3] - s[1]) > 1e-9)) {
+      S.push(s); isDim.push(!!(dimSegs && dimSegs.has(i)));
+    }
+  });
   const n = S.length;
   if (!n) return [];
 
-  /* 端点の近さで線をつなぐ（union-find） */
+  /* 端点の近さで線をつなぐ（union-find）。寸法線は橋にしない */
   const par = new Int32Array(n);
   for (let i = 0; i < n; i++) par[i] = i;
   const find = a => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
@@ -62,7 +79,7 @@ export function detectFurniture(segs, fixtures = [], doors = []) {
         const arr = grid.get(gx + ':' + gy); if (!arr) continue;
         for (const o of arr) {
           const dx = o.x - x, dy = o.y - y;
-          if (dx * dx + dy * dy <= TOL * TOL) { union(i, o.seg); e.pair = true; o.pair = true; }
+          if (dx * dx + dy * dy <= TOL * TOL) { if (!isDim[i] && !isDim[o.seg]) union(i, o.seg); e.pair = true; o.pair = true; }
         }
       }
       const k = cellOf(x, y);
@@ -71,7 +88,79 @@ export function detectFurniture(segs, fixtures = [], doors = []) {
     });
   });
 
-  /* つながった集まりごとに特徴を出す */
+  /* 寸法線の取り込み：両端が同じ集まりに触れる物はその集まりの辺として、
+   * 2つの集まりをつなぐ物は、合わせた外形が家具候補の大きさ
+   * （短辺2.0m以下・長辺7.2m以下・400本以下）に収まる時だけ橋として取り込む。
+   * 片端だけ触れる物（机の角から出る寸法線）と、壁の巨大な集まりにつながる物は
+   * 取り込まない。取り込んだ寸法線の端点も次の寸法線の触れ先になるので、
+   * 変化が無くなるまで繰り返す */
+  if (dimSegs && dimSegs.size) {
+    const stat = new Map(); /* root -> {n, b} */
+    const statOf = r => {
+      let c = stat.get(r);
+      if (!c) { c = { n: 0, b: [Infinity, Infinity, -Infinity, -Infinity] }; stat.set(r, c); }
+      return c;
+    };
+    for (let i = 0; i < n; i++) {
+      if (isDim[i]) continue;
+      const c = statOf(find(i)), s = S[i];
+      c.n++; c.b[0] = Math.min(c.b[0], s[0], s[2]); c.b[1] = Math.min(c.b[1], s[1], s[3]);
+      c.b[2] = Math.max(c.b[2], s[0], s[2]); c.b[3] = Math.max(c.b[3], s[1], s[3]);
+    }
+    const merged = new Set(); /* 集まりに取り込んだ寸法線（S の番号） */
+    const rootsAt = (x, y) => {
+      const roots = new Set();
+      const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+      for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+        const arr = grid.get(gx + ':' + gy); if (!arr) continue;
+        for (const o of arr) {
+          if (isDim[o.seg] && !merged.has(o.seg)) continue;
+          const dx = o.x - x, dy = o.y - y;
+          if (dx * dx + dy * dy <= TOL * TOL) roots.add(find(o.seg));
+        }
+      }
+      return roots;
+    };
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let i = 0; i < n; i++) {
+        if (!isDim[i] || merged.has(i)) continue;
+        const s = S[i];
+        const r0 = rootsAt(s[0], s[1]), r1 = rootsAt(s[2], s[3]);
+        const roots = [...new Set([...r0, ...r1])];
+        if (!roots.length || roots.length > 2) continue;
+        if (roots.length === 1 && !(r0.has(roots[0]) && r1.has(roots[0]))) continue; /* 片端だけ */
+        if (roots.length === 2) {
+          const a = statOf(roots[0]), b = statOf(roots[1]);
+          const x0 = Math.min(a.b[0], b.b[0], s[0], s[2]), x1 = Math.max(a.b[2], b.b[2], s[0], s[2]);
+          const y0 = Math.min(a.b[1], b.b[1], s[1], s[3]), y1 = Math.max(a.b[3], b.b[3], s[1], s[3]);
+          const w = x1 - x0, h = y1 - y0;
+          if (a.n + b.n + 1 > 400 || Math.min(w, h) > 2.0 || Math.max(w, h) > 7.2) continue;
+          /* つなぐ寸法線が家具の長辺そのもの（外形の長辺に近い長さ）の時だけ。
+           * 小さいティックが隣り合う机2台の角に触れて1つにまとめるのを防ぐ
+           * （大天 700×1100×2 が 700×2250 になった実測、2026-12-16） */
+          if (segLen(s) < Math.max(w, h) * 0.75) continue;
+        }
+        /* 取り込む：寸法線と、つなぐ集まりを1つにする */
+        const olds = roots.map(r => stat.get(r)).filter(Boolean);
+        union(i, roots[0]);
+        if (roots.length === 2) union(roots[0], roots[1]);
+        merged.add(i); changed = true;
+        const c = { n: 1, b: [Math.min(s[0], s[2]), Math.min(s[1], s[3]), Math.max(s[0], s[2]), Math.max(s[1], s[3])] };
+        for (const o of olds) {
+          c.n += o.n;
+          c.b[0] = Math.min(c.b[0], o.b[0]); c.b[1] = Math.min(c.b[1], o.b[1]);
+          c.b[2] = Math.max(c.b[2], o.b[2]); c.b[3] = Math.max(c.b[3], o.b[3]);
+        }
+        for (const r of roots) stat.delete(r);
+        stat.set(find(i), c);
+      }
+    }
+  }
+
+  /* つながった集まりごとに特徴を出す。取り込まれなかった寸法線は単独の集まり
+   * （1本）として残り、候補の本数条件で落ちる */
   const comp = new Map();
   for (let i = 0; i < n; i++) { const r = find(i); let a = comp.get(r); if (!a) { a = []; comp.set(r, a); } a.push(i); }
   const pairOf = new Map(); /* seg -> [つながった端点数, 端点総数] */

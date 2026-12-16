@@ -12,6 +12,7 @@ import { readWithFixtures, oldFaceLights, roomOpenRuns, FIX_NAMES, FIX_ITEMS, FI
 import { planView, roomColor } from './planview.js';
 import { classifyFixtureDisplay, classifyFixtureShape, classifyBox, classifyCluster, buildChairContexts, bareClusterFlags, nonObjectFlags, titleRegionFlags, slimSymFeat, SYM_VERDICTS, SYM_DICT } from './symdict.js';
 import { detectFurniture, baseFurn } from './furndetect.js';
+import { detectDimLines } from './dimline.js';
 import { detectSparseCandidates } from './sparsecand.js';
 import { rescueFixtures, mergeFixtures } from './fixrescue.js';
 import { promoteFixtures } from './fixpromote.js';
@@ -19,7 +20,8 @@ import { applyEdgeFix, revertEdgeFix } from './facerepair.js';
 import { createShapeIndex } from './fixshape.js';
 import { planPropagation, outlinePoints } from './fixpropagate.js';
 import { judgeRooms, ROOM_JUDGE } from './roomjudge.js';
-import { computeZones, splitFacesByLine, detectTableAreas } from './zones.js';
+import { computeZones, splitFacesByLine, detectTableAreas, zoneFaceArea } from './zones.js';
+import { carryManual, manualSummary, drawingSimilarity } from './rereadcarry.js';
 import { computeCoverage } from './coverage.js';
 import { supplementFaces, polygonizeFaces, segsWithoutClusters } from './polygonize.js';
 import { extractDxfDims, checkDimensions, dimCheckFor } from './dxf-dims.js';
@@ -779,9 +781,14 @@ function zoneSummary(d, selId = '') {
   const Z = d.zones;
   if (!Z) return `<div class="card" style="margin-top:10px"><div class="row"><b>ゾーン分け</b><span class="spacer"></span><button class="btn sm" data-zmake="1">ゾーン分けする</button></div><div class="small muted" style="margin-top:4px">開けた場所を、部屋の候補の範囲に分けます（壁で囲まれた部屋は、今の区画のままで大丈夫です）。</div></div>`;
   if (!Z.length) return '';
+  const facesByI = new Map(d.plan.faces.map(f => [f.i, f]));
   const rows = Z.map((z, k) => {
     const sel = z.id === selId;
-    let h = `<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-zsel="${z.id}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left${sel ? ';border-color:var(--accent);background:rgba(255,138,61,.10)' : ''}"><span style="width:12px;height:12px;border-radius:3px;background:${zoneColor(k)};flex:none"></span><b>${esc(z.name || '名前なし')}</b><span class="muted">約${z.area}㎡・区画${z.faces.length}件</span>${z.fixed ? '<span class="muted">（手直し済み）</span>' : ''}</button>`;
+    /* 表示面積は区画の合計（z.area は格子の陣取り面積で、背景まで漏れた図面では桁違いになる。
+     * 区画0件のゾーンは面積を出さない。金額・数量には使わない表示だけの変更） */
+    const zArea = zoneFaceArea(facesByI, z);
+    const areaTxt = zArea != null ? `約${zArea}㎡・区画${z.faces.length}件` : '区画0件';
+    let h = `<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-zsel="${z.id}" style="justify-content:flex-start;gap:8px;min-height:40px;flex:1;text-align:left${sel ? ';border-color:var(--accent);background:rgba(255,138,61,.10)' : ''}"><span style="width:12px;height:12px;border-radius:3px;background:${zoneColor(k)};flex:none"></span><b>${esc(z.name || '名前なし')}</b><span class="muted">${areaTxt}</span>${z.fixed ? '<span class="muted">（手直し済み）</span>' : ''}</button>`;
     if (selId && !sel) h += `<button class="btn sm" data-zmerge="${z.id}" style="min-height:40px;flex:none" title="選んでいるゾーンと合体します">合体</button>`;
     h += '</div>';
     if (sel) h += `<div class="row" style="gap:6px;margin:2px 0 8px;flex-wrap:wrap"><button class="btn sm primary" data-zroom="${z.id}" ${z.faces.length ? '' : 'disabled'}>この範囲を部屋にする</button><button class="btn sm" data-zsplit="${z.id}" ${z.faces.length ? '' : 'disabled'}>線で分ける</button><button class="btn sm" data-zname="${z.id}">名前を付ける</button><button class="btn sm ghost danger" data-zdel="${z.id}">消す</button></div>`;
@@ -2924,7 +2931,24 @@ function stepRooms(ctx) {
     const fi = body.querySelector('#dwgFile');
     if (fi) fi.onchange = async e => {
       const files = [...e.target.files]; if (!files.length) return;
-      if (p.drawing && p.rooms.some(r => r.src === 'plan') && !(await ask('図面を読み直しますか？', '今の図面から作った部屋は残りますが、図面とのつながりは外れます。', { ok: '読み直す' }))) { e.target.value = ''; return; }
+      /* 読み直しの確認：部屋のつながりだけでなく、手直しで消える物も明示する
+       * （前は手直しが警告なしに全部消えていた）。同じ図面なら場所や形が合う分は引き継ぐ */
+      if (p.drawing) {
+        const cad0 = files.find(f => /\.(jww|jwc|dxf)$/i.test(f.name));
+        const newName = (cad0 ? [cad0] : files).map(f => f.name).join('、');
+        const manual = manualSummary(p.drawing);
+        const planRooms = p.rooms.some(r => r.src === 'plan');
+        const Rj = p.drawing.review || {};
+        const judgeN = Object.keys(Rj.fx || {}).length + Object.keys(Rj.open || {}).length + Object.keys(Rj.wall || {}).length;
+        if (planRooms || manual.length || judgeN) {
+          const lines = [];
+          if (planRooms) lines.push('今の図面から作った部屋は残りますが、図面とのつながりは外れます。');
+          if (manual.length) lines.push(`手直し（${manual.map(m => `${m.label}${m.count}件`).join('・')}）は、同じ図面なら場所や形が合う分だけ引き継ぎます。合わない分と、区画・ゾーン・仕上げの判断は消えます。`);
+          if (judgeN) lines.push('器具・開口・壁の判断も、同じ図面の時だけ引き継ぎます。');
+          if (p.drawing.fileName && p.drawing.fileName !== newName) lines.push('ファイル名が違いますが、中身が同じ図面なら引き継ぎます。別の図面の時は手直しは引き継ぎません。');
+          if (!(await ask('図面を読み直しますか？', lines.join('\n'), { ok: '読み直す' }))) { e.target.value = ''; return; }
+        }
+      }
       const st = body.querySelector('#dwgStatus');
       /* 読み込み中の表示：くるくる（計算で画面が止まっていても回る）と、今どの段階か */
       const t0 = Date.now();
@@ -2962,21 +2986,25 @@ function stepRooms(ctx) {
         let dimCheck = null;
         if (dims.length) { try { dimCheck = checkDimensions(dims); } catch (e2) { console.warn('寸法の答え合わせに失敗', e2); } }
         p.rooms.forEach(r => { if (r.src === 'plan') { r.src = 'plan-old'; delete r.faces; } });
-        /* 手入力の換算係数は、同じ名前の図面を読み直した時だけ引き継ぐ（別の図面には持ち込まない） */
-        const prevScaleUser = (p.drawing && p.drawing.fileName === (cad ? [cad] : files).map(f => f.name).join('、')) ? userCoef(p.drawing) : null;
-        /* 確認の流れの判断も、同じ名前の図面を読み直した時だけ引き継ぐ（決め2=A）。
-         * 材料（前の器具と家具側の候補の判定）は、図面を差し替える前に取っておく */
-        const prevReview = (p.drawing && p.drawing.fileName === (cad ? [cad] : files).map(f => f.name).join('、')) ? (p.drawing.review || null) : null;
-        const prevFx = prevReview ? (p.drawing.fixtures || []) : null;
+        /* 引き継ぎは「同じ図面」の時だけ。判定はファイル名でなく中身（線・区画の一致率）でも見る
+         * （改訂図面は名前が変わるのが普通で、前は名前が変わると全部落ちていた）。
+         * 材料（前の図面そのもの・器具・判断）は、図面を差し替える前に取っておく */
+        const prevD = p.drawing || null;
+        const prevManual = prevD ? manualSummary(prevD) : [];
+        const nameSame = !!(prevD && prevD.fileName === (cad ? [cad] : files).map(f => f.name).join('、'));
+        const sameDwg = !!(prevD && (nameSame || drawingSimilarity(prevD, res.plan).same));
+        const prevScaleUser = sameDwg ? userCoef(prevD) : null;
+        const prevReview = sameDwg ? (prevD.review || null) : null;
+        const prevFx = (prevD && prevD.review) ? (prevD.fixtures || []) : null;
         let prevFurnV = [];
-        if (prevReview) { try { prevFurnV = symList(p.drawing).filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category)).map(s => ({ j: s.k - 10000, b: s.b, category: s.category })); } catch (e2) { prevFurnV = []; } }
+        if (prevD && prevD.review) { try { prevFurnV = symList(prevD).filter(s => s.furn && (s.verdict === 'near' || s.verdict === 'hit') && FURN_CAND_CATS.has(s.category)).map(s => ({ j: s.k - 10000, b: s.b, category: s.category })); } catch (e2) { prevFurnV = []; } }
         /* 開口の引き継ぎの材料（古い控除ランと候補。指紋の完全一致で移す） */
         let prevOpenRuns = [], prevOpenCands = [];
-        if (prevReview) { try { prevOpenRuns = openRunsOf(p.drawing); prevOpenCands = (p.drawing.openCand || []).slice(); } catch (e2) { prevOpenRuns = []; prevOpenCands = []; } }
+        if (prevD && prevD.review) { try { prevOpenRuns = openRunsOf(prevD); prevOpenCands = (prevD.openCand || []).slice(); } catch (e2) { prevOpenRuns = []; prevOpenCands = []; } }
         /* 壁の型の引き継ぎの材料（古い壁の指紋。measureWalls で面の辺から測る。
          * 新しい壁は読み込み後の wallTypes から取る） */
         let prevWallFps = [];
-        if (prevReview) { try { prevWallFps = measureWalls({ faces: (p.drawing.plan && p.drawing.plan.faces) || [], segs: (p.drawing.plan && p.drawing.plan.segs) || [] }).walls.map(w => w.fp); } catch (e2) { prevWallFps = []; } }
+        if (prevD && prevD.review) { try { prevWallFps = measureWalls({ faces: (prevD.plan && prevD.plan.faces) || [], segs: (prevD.plan && prevD.plan.segs) || [] }).walls.map(w => w.fp); } catch (e2) { prevWallFps = []; } }
         p.drawing = { fileName: (cad ? [cad] : files).map(f => f.name).join('、'), at: Date.now(), plan: res.plan, fixtures: cad ? res.fixtures : null, open: cad ? res.open : null, doors: cad ? (res.doorList || []) : [], doorPairs: cad ? (res.doorPairs || []) : [], fixG: cad ? res.fixG : '', fixGd: cad ? res.fixGd : '', dims, dimCheck, unitEst };
         if (prevScaleUser !== null) p.drawing.scaleUser = prevScaleUser;
         /* 開口の検出（第2段・js/openings.js）：openScan が拾えない「壁の線の上に重ねて描いた開口」を
@@ -3005,8 +3033,9 @@ function stepRooms(ctx) {
           const sidx = createShapeIndex(pool);
           allFixtures.forEach(x => { if (!x || !x.b) return; const f = sidx.featuresFor(x.b); if (f) x.sf = { short: f.short, long: f.long, arcShare: f.arcShare, closed: f.closed, innerClosed: f.innerClosed, dividers: f.dividers, tankBand: f.tankBand != null ? f.tankBand : null }; /* 浴槽型だけ、箱の中の便器の内形も付ける（sw.89・ジェイテクト浴槽11件。箱が便所ブース全体でも中の便器を見つける。featuresFor が null の物にも付く） */ if (x.t === 'bath') { try { const ish = sidx.toiletInnerShape(x.b); if (ish) { if (!x.sf) x.sf = {}; x.sf.innerShape = ish; } } catch (e2) {} } });
         } catch (e2) { console.warn('器具の形の取り出しに失敗', e2); } }
-        /* 机・椅子などの家具：線の集まりから形の候補を切り出して覚える（判定はシンボル辞書。器具・見積の数字は変えない） */
-        if (cad) { try { p.drawing.furn = detectFurniture(res.plan.segs || [], allFixtures, res.doorList || []); } catch (e2) { console.warn('家具の検出に失敗', e2); p.drawing.furn = []; } }
+        /* 机・椅子などの家具：線の集まりから形の候補を切り出して覚える（判定はシンボル辞書。器具・見積の数字は変えない）。
+         * 寸法線は集まりの橋にしない（js/dimline.js。机が寸法線経由で壁とつながるのを防ぐ） */
+        if (cad) { try { p.drawing.furn = detectFurniture(res.plan.segs || [], allFixtures, res.doorList || [], { dimSegs: detectDimLines(res.plan.segs || [], res.texts || []) }); } catch (e2) { console.warn('家具の検出に失敗', e2); p.drawing.furn = []; } }
         /* 垂れ壁：注記（「上部：垂れ壁 H=600」など）と扉の無い開口を結び付けて、区間と下がり寸法を覚える。
          * 数量への反映は部屋を作る時（roomOpenRuns が plan.hangWalls を照合し、calc が長さ×下がりで数える）。
          * 結び付きが曖昧な物は決め打ちせず、要確認リストに出す（drawing.hangNotes） */
@@ -3051,6 +3080,14 @@ function stepRooms(ctx) {
         if (cad) { try { p.drawing.elec = countElectrical({ lyrStats: (res.lyr || {}).stats || [], lyrSegs: (res.lyr || {}).segs || [], texts: res.texts || [], sheets: (p.drawing.analysis && p.drawing.analysis.sheets) || [], allSegs: res.plan.segs || [] }); } catch (e2) { console.warn('電気の拾いに失敗', e2); p.drawing.elec = { active: false, unable: false, why: '', regions: [], items: [], counts: {} }; } }
         /* ゾーン分けは解析の後（表・表題欄・図枠と確定した区画を候補に入れないため、印を渡す） */
         if (cad) { try { p.drawing.zones = computeZones({ segs: res.plan.segs || [], faces: res.plan.faces || [], texts: res.texts || [], doors: res.doorList || [], marks: (p.drawing.analysis && p.drawing.analysis.marks) || null, fixtures: allFixtures }).map(z => ({ id: uid('z'), fixed: false, ...z })); } catch (e2) { console.warn('ゾーン分けに失敗', e2); p.drawing.zones = []; } }
+        /* 手直しの引き継ぎ（js/rereadcarry.js）：同じ図面の時だけ、場所や形が合う分を移す。
+         * 移せなかった分は最後の知らせで明示する（無言で消える状態を残さない）。
+         * 壁・置いた物・照明を移したら、明細の行も作り直してそろえる */
+        let carryInfo = null;
+        if (prevD && sameDwg && prevManual.length) {
+          try { carryInfo = carryManual(prevD, p.drawing); if (prevScaleUser !== null) carryInfo.carried.push({ label: '手入力の換算係数', count: 1 }); syncDemoLines(p); }
+          catch (e2) { console.warn('手直しの引き継ぎに失敗', e2); carryInfo = { carried: [], lost: prevManual }; }
+        }
         /* 線の説明の割合（js/coverage.js）：報告だけ。区画・器具・部屋・見積の数字は変えない。
          * 線プールは間引き前の全線（res.allSegs。無ければ plan.segs）、レイヤーは res.allSegLayers */
         if (cad) { try { p.drawing.coverage = computeCoverage({ segs: (res.allSegs && res.allSegs.length) ? res.allSegs : (res.plan.segs || []), layers: res.allSegLayers || null, faces: res.plan.faces || [], zones: p.drawing.zones || [], fixtures: allFixtures, furn: p.drawing.furn || [], doors: res.doorList || [], open: p.drawing.open || {}, texts: res.texts || [], dims, dimCheck, analysis: p.drawing.analysis || null }); } catch (e2) { console.warn('線の説明の割合に失敗', e2); } }
@@ -3206,6 +3243,12 @@ function stepRooms(ctx) {
         if (cad) { try { p.drawing.vectorScan = buildVectorScan(p.drawing); } catch (e2) { console.warn('形の一致の答え合わせに失敗', e2); } }
         sel.clear(); touch(p); draw();
         toast(`区画を ${res.plan.faces.length} 個${cad ? `、器具を ${allFixtures.filter(x => x.t !== 'other').length} 個` : ''}見つけました`);
+        if (prevD && prevManual.length) {
+          const fmtList = L => L.map(m => `${m.label}${m.count}件`).join('・');
+          if (!sameDwg) toast(`別の図面と見たため、手直し（${fmtList(prevManual)}）は引き継ぎませんでした`, { bad: true, ms: 9000 });
+          else if (carryInfo && carryInfo.lost.length) toast(`手直しを引き継ぎました（${fmtList(carryInfo.carried) || 'なし'}）。引き継げなかった分：${fmtList(carryInfo.lost)}`, { ms: 9000 });
+          else if (carryInfo && carryInfo.carried.length) toast(`手直しを引き継ぎました（${fmtList(carryInfo.carried)}）`, { ms: 6000 });
+        }
       } catch (err) {
         if (st) st.textContent = '読み込めませんでした：' + err.message;
         toast('図面を読み込めませんでした：' + err.message, { bad: true });

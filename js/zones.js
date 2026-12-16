@@ -9,6 +9,7 @@
  * 面積は格子からの概算で、区画の面積とは別物（見積には使わない）。 */
 
 import { joinTexts, classify } from './reader2/text.js';
+import { detectDimLines } from './dimline.js';
 
 const NOTE_RE = /^(壁|床|天井|巾木)\s*[:：]|^CH\s*[=＝:：]/i;
 const SKIP_NAMES = new Set(['事務所棟']);
@@ -109,26 +110,55 @@ export function computeZones({ segs = [], faces = [], texts = [], doors = [], ma
   if (marks) for (const f of F) { const m = marks[f.i] || marks[String(f.i)]; if (m && m.s === 'out' && (m.type === 'table' || m.type === 'title' || m.type === 'frame')) excluded.add(f.i); }
   detectTableAreas({ faces: F, texts, fixtures, doors, excluded });
 
-  /* 1) 線を端点の近さで集まりに分け、家具サイズの集まりを壁から外す */
-  const uf = new Int32Array(segs.length).map((_, i) => i);
-  const find = x => uf[x] === x ? x : (uf[x] = find(uf[x]));
+  /* 1) 線を端点の近さで集まりに分け、家具サイズの集まりを壁から外す。
+   * 寸法線（js/dimline.js）は集まりの橋にしない：机の角から寸法線が出ていると
+   * 机の集まりが壁の集まりとつながって家具として外せなくなるため（大天1Fで実測）。
+   * ただし寸法線自身は壁格子から外さない。寸法線まで外すと、壁格子にいた寸法線
+   * （日本モウルド sample9 で654本中515本）が消えて領域が合体し、名前付きゾーンが
+   * 面を失う・巨大ゾーン化する副作用が出た（2026-12-16 実測）。逆に全ての寸法線を
+   * 強制的に残すと、三井屋で手洗いの昇格が消え日本モウルドでゾーンが細切れになった。
+   * そこで「寸法線を橋にしていた従来の集まり分けで壁格子にいた寸法線だけ」を残す。
+   * さらに、寸法線から切り離されて家具サイズになった集まりのうち、奥行き65cm以下
+   * の薄い物（ロッカー・棚列や小さい断片）は仕切りとして壁格子に残し、机の島
+   * （奥行き70cm以上）だけを外す。薄い集まりまで外すと、日本モウルドで領域の
+   * 陣取りが反転して階段下物入・階段室物入のゾーンが消えた（2026-12-16 実測。
+   * 薄い物を残すと日本モウルドのゾーンは従来と同一、大天はゾーン72→67のまま）。
+   * 面生成の線プールは変えていない
+   * （寸法線を面生成から外すと部屋面積が下がった実測があるため、そちらは残す） */
+  const dimSegs = detectDimLines(segs, texts);
+  if (diag && dimSegs.size) diag.push({ dimLines: dimSegs.size });
   const grid = new Map();
   const gk = (x, y) => `${Math.round(x / 0.045)},${Math.round(y / 0.045)}`;
   segs.forEach((s, i) => { for (const [x, y] of [[s[0], s[1]], [s[2], s[3]]]) { const k = gk(x, y); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); } });
-  segs.forEach((s, i) => {
-    for (const [x, y] of [[s[0], s[1]], [s[2], s[3]]]) {
-      const ax = Math.round(x / 0.045), ay = Math.round(y / 0.045);
-      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const j of grid.get(`${ax + a},${ay + b}`) || []) {
-        if (j <= i) continue; const t = segs[j];
-        const d = Math.min(Math.hypot(s[0] - t[0], s[1] - t[1]), Math.hypot(s[0] - t[2], s[1] - t[3]), Math.hypot(s[2] - t[0], s[3] - t[1]), Math.hypot(s[2] - t[2], s[3] - t[3]));
-        if (d <= 0.045) { const ri = find(i), rj = find(j); if (ri !== rj) uf[rj] = ri; }
+  /* dimBridge=true は従来（寸法線も橋にする）、false は寸法線を橋にしない集まり分け */
+  const clusterize = dimBridge => {
+    const uf = new Int32Array(segs.length).map((_, i) => i);
+    const find = x => uf[x] === x ? x : (uf[x] = find(uf[x]));
+    segs.forEach((s, i) => {
+      for (const [x, y] of [[s[0], s[1]], [s[2], s[3]]]) {
+        const ax = Math.round(x / 0.045), ay = Math.round(y / 0.045);
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const j of grid.get(`${ax + a},${ay + b}`) || []) {
+          if (j <= i) continue; const t = segs[j];
+          const d = Math.min(Math.hypot(s[0] - t[0], s[1] - t[1]), Math.hypot(s[0] - t[2], s[1] - t[3]), Math.hypot(s[2] - t[0], s[3] - t[1]), Math.hypot(s[2] - t[2], s[3] - t[3]));
+          if (d <= 0.045 && (dimBridge || (!dimSegs.has(i) && !dimSegs.has(j)))) { const ri = find(i), rj = find(j); if (ri !== rj) uf[rj] = ri; }
+        }
       }
-    }
+    });
+    const cstat = new Map();
+    segs.forEach((s, i) => { const r = find(i); if (!cstat.has(r)) cstat.set(r, { n: 0, b: [1e9, 1e9, -1e9, -1e9] }); const c = cstat.get(r); c.n++; c.b[0] = Math.min(c.b[0], s[0], s[2]); c.b[1] = Math.min(c.b[1], s[1], s[3]); c.b[2] = Math.max(c.b[2], s[0], s[2]); c.b[3] = Math.max(c.b[3], s[1], s[3]); });
+    const isFurn = r => { const c = cstat.get(r); const w = c.b[2] - c.b[0], h = c.b[3] - c.b[1]; return c.n <= 400 && Math.min(w, h) <= 2.0 && Math.max(w, h) <= 7.2; };
+    return { find, isFurn, cstat };
+  };
+  const cur = clusterize(false);
+  /* 従来の壁格子にいた寸法線と、奥行き65cm以下の薄い集まりだけ残す（上記コメント） */
+  const old = dimSegs.size ? clusterize(true) : null;
+  const wallSegs = segs.filter((s, i) => {
+    if (!cur.isFurn(cur.find(i))) return true;
+    if (!old || old.isFurn(old.find(i))) return false;
+    if (dimSegs.has(i)) return true;
+    const c = cur.cstat.get(cur.find(i));
+    return Math.min(c.b[2] - c.b[0], c.b[3] - c.b[1]) <= 0.65;
   });
-  const cstat = new Map();
-  segs.forEach((s, i) => { const r = find(i); if (!cstat.has(r)) cstat.set(r, { n: 0, b: [1e9, 1e9, -1e9, -1e9] }); const c = cstat.get(r); c.n++; c.b[0] = Math.min(c.b[0], s[0], s[2]); c.b[1] = Math.min(c.b[1], s[1], s[3]); c.b[2] = Math.max(c.b[2], s[0], s[2]); c.b[3] = Math.max(c.b[3], s[1], s[3]); });
-  const isFurn = r => { const c = cstat.get(r); const w = c.b[2] - c.b[0], h = c.b[3] - c.b[1]; return c.n <= 400 && Math.min(w, h) <= 2.0 && Math.max(w, h) <= 7.2; };
-  const wallSegs = segs.filter((s, i) => !isFurn(find(i)));
 
   /* 2) 格子に壁を描く（ドアのある開口はふさぐ）。大きすぎる図面は格子を粗くする */
   let gx = 1e9, gy = 1e9, gx2 = -1e9, gy2 = -1e9;
@@ -409,4 +439,16 @@ export function splitFacesByLine(faces = [], pts = []) {
   const A = [], B = [];
   (faces || []).forEach(f => { (side(f.cx, f.cy) === 0 ? A : B).push(f.i); });
   return [A, B];
+}
+
+/* ゾーン一覧に出す面積：割り当てられた区画の面積の合計。
+ * computeZones の z.area は格子の陣取り面積で、成分が背景まで漏れた図面では
+ * 桁違いの値になる（大天「便所 約1940.8㎡」・区画合計20.76㎡、2026-12-16 実測）。
+ * 表示は区画合計にし、区画が無いゾーンは null（面積を出さない）。
+ * 入れ子区画があると二重計上し得るので「約」表示の範囲。金額・数量には使わない。
+ * facesByI: 区画 i → 区画（Map）、zone: { faces:[区画の i] } */
+export function zoneFaceArea(facesByI, zone) {
+  let sum = 0, n = 0;
+  ((zone && zone.faces) || []).forEach(i => { const f = facesByI && facesByI.get(i); if (f && Number.isFinite(f.area)) { sum += f.area; n++; } });
+  return n ? Math.round(sum * 10) / 10 : null;
 }

@@ -1,7 +1,7 @@
 /* ゾーン分け：囲まれた部屋／ドアで閉じる／開けた場所の陣取り／線で分ける */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeZones, splitFacesByLine } from '../js/zones.js';
+import { computeZones, splitFacesByLine, zoneFaceArea } from '../js/zones.js';
 
 /* 四角い部屋の壁（線）と区画を作る。x,y は左下、w,h は大きさ（m） */
 const room = (x, y, w, h, gap = null) => {
@@ -215,4 +215,14 @@ test('境界線の上の名前：候補が1部屋だけならそのゾーンの�
   assert.ok(z, '候補が1つだけの時は名前が付く');
   assert.deepEqual(z.faces, [1]);
   assert.ok(diag.some(d => d.t === '食堂' && d.near !== undefined), 'diag に近傍で拾った記録が残る');
+});
+
+/* ゾーン一覧の表示面積（候補1）：格子の陣取り面積ではなく区画の合計を出す */
+test('zoneFaceArea：区画の合計を返し、区画0件は null（面積を出さない）', () => {
+  const byI = new Map([[1, { i: 1, area: 20.76 }], [2, { i: 2, area: 4.04 }]]);
+  assert.equal(zoneFaceArea(byI, { faces: [1] }), 20.8);
+  assert.equal(zoneFaceArea(byI, { faces: [1, 2] }), 24.8);
+  assert.equal(zoneFaceArea(byI, { faces: [] }), null);
+  assert.equal(zoneFaceArea(byI, { faces: [99] }), null);
+  assert.equal(zoneFaceArea(byI, null), null);
 });
