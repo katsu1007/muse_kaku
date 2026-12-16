@@ -61,14 +61,13 @@ export function orderFaces(P) {
   P.faces = order;
 }
 
-/* 区画1つの天井高（簡易の一覧用）：手入力（zoneH）→ その区画の注記 → 図面の代表値 → 標準。
- * src は画面で出どころを示すための印（'user' | 'face' | 'plan' | 'def'） */
+/* 区画1つの天井高（簡易の一覧用）：手入力（zoneH）→ その区画の注記 → 標準。
+ * ほかの区画の注記は波及させない（2026-12-17 村中さんの決め。1室のCHが全室に入っていた）。
+ * src は画面で出どころを示すための印（'user' | 'face' | 'def'） */
 export function faceHeight(plan, face, zoneH, defH) {
   const u = zoneH && Number(zoneH[face.i]);
   if (u > 0) return { h: u, src: 'user' };
   if (Number(face.ch) > 0) return { h: Number(face.ch), src: 'face' };
-  const pc = planCH(plan);
-  if (pc > 0) return { h: pc, src: 'plan' };
   return { h: Number(defH) > 0 ? Number(defH) : 2.4, src: 'def' };
 }
 
@@ -144,16 +143,6 @@ export function classifyFaces(plan, outMap = new Map()) {
     }
   }
   return res;
-}
-
-/* 図面に書いてある天井高（面積の一番広い天井高） */
-export function planCH(plan) {
-  if (!plan || !plan.faces) return 0;
-  const n = {};
-  plan.faces.forEach(f => { const v = +f.ch || 0; if (v > 0) n[v] = (n[v] || 0) + Math.max(+f.area || 0, 0.01); });
-  let best = 0, bn = 0;
-  Object.keys(n).forEach(k => { const v = +k; if (n[k] > bn || (n[k] === bn && v > best)) { best = v; bn = n[k]; } });
-  return best;
 }
 
 /* 図枠が取れない図面（JWWで階ごとの図が横に並ぶ等）で、区画の集まりから「図」の候補を作る。

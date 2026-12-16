@@ -392,15 +392,13 @@ function KAKU_groupGeom(ids){const F=ids.map(KAKU_faceById).filter(Boolean);let 
 function KAKU_isDefaultRoom(r){return !r.plan&&/^部屋 0?1$/.test(r.name||'')&&(+r.w===4||!r.w)&&(+r.h===3||!r.h)&&!KAKU_WORK.some(w=>r[w[0]])}
 function KAKU_detachFaces(ids){current.rooms.forEach(r=>{if(!r.plan)return;const before=(r.faces||[]).length;r.faces=(r.faces||[]).filter(i=>!ids.includes(i));if(r.faces.length!==before&&r.faces.length){Object.assign(r,KAKU_groupGeom(r.faces))}});
   current.rooms=current.rooms.filter(r=>!r.plan||(r.faces||[]).length)}
-/* 図面に書いてある天井高（CH=2400 など）。書いていない区画に使う：書いてある区画の面積がいちばん広い高さ（同じなら高い方） */
-function KAKU_planCH(){if(!KAKU_plan||!KAKU_plan.faces)return 0;const n={};KAKU_plan.faces.forEach(f=>{const v=+f.ch||0;if(v>0)n[v]=(n[v]||0)+Math.max(+f.area||0,.01)});
-  let best=0,bn=0;Object.keys(n).forEach(k=>{const v=+k;if(n[k]>bn||(n[k]===bn&&v>best)){best=v;bn=n[k]}});return best}
+/* 天井高は区画ごとの注記だけを使う。ほかの区画のCHは波及させない（2026-12-17 村中さんの決め） */
 function KAKU_makeRooms(each){const ids=[...KAKU_sel.faces];if(!ids.length){toast('部屋にする区画をタップして選んでください');return}
   KAKU_detachFaces(ids);if(current.rooms.length===1&&KAKU_isDefaultRoom(current.rooms[0]))current.rooms=[];
   const used=new Set(current.rooms.filter(r=>r.plan).map(r=>r.color));const nextColor=()=>{for(let c=0;c<99;c++)if(!used.has(c)){used.add(c);return c}return 0};
   let groups=each?ids.map(i=>[i]):[ids.sort((a,b)=>KAKU_faceById(a).no-KAKU_faceById(b).no)];
   /* 天井高が違う区画をまとめる時：壁の面積・クロス・照明の間隔が変わるので知らせて、天井高ごとに分けるか選んでもらう */
-  const chOf=i=>{const f=KAKU_faceById(i);return +(f&&f.ch)||KAKU_planCH()||(KAKU_cat?+KAKU_cat.defH:2.4)||2.4};
+  const chOf=i=>{const f=KAKU_faceById(i);return +(f&&f.ch)||(KAKU_cat?+KAKU_cat.defH:2.4)||2.4};
   let mixMax=false;
   if(!each&&groups[0].length>1){const hs=[...new Set(groups[0].map(chOf))].sort((a,b)=>a-b);
     if(hs.length>1){const L=hs.map(v=>v.toFixed(2).replace(/0$/,'')+'m').join('・');
@@ -409,14 +407,13 @@ function KAKU_makeRooms(each){const ids=[...KAKU_sel.faces];if(!ids.length){toas
       else mixMax=true}}
   groups.forEach(g=>{const f0=KAKU_faceById(g[0]);const named=g.map(KAKU_faceById).find(f=>f.name);
     const name=named?named.name:(g.length===1?KAKU_faceName(f0):'部屋'+(current.rooms.filter(r=>r.plan).length+1));
-    /* 天井高：その区画に書いてあればそれ。なければ図面に書いてある高さ、それもなければ初期値。違う高さをまとめた時（上で確かめた後）だけ高い方 */
+    /* 天井高：その区画に書いてあればそれ。なければ初期値（ほかの区画のCHは波及させない）。違う高さをまとめた時（上で確かめた後）だけ高い方 */
     const chs=g.map(KAKU_faceById).map(f=>+(f&&f.ch)||0).filter(v=>v>0);
-    /* 天井高の出どころ：draw＝この部屋に書いてある、mix＝違う高さをまとめて高い方、std＝図面のほかの部屋から、def＝図面に書いていないので標準 */
-    const chSrc=chs.length?(mixMax&&new Set(g.map(chOf)).size>1?'mix':(chs.length===g.length?'draw':'mix')):(KAKU_planCH()?'std':'def');
-    current.rooms.push({name,w:0,h:0,qty:1,plan:true,faces:g,color:nextColor(),chSrc,ch:chs.length?Math.max(...chs):(KAKU_planCH()||(KAKU_cat?KAKU_cat.defH:2.4)),win:0,door:0,...KAKU_groupGeom(g)})});
+    /* 天井高の出どころ：draw＝この部屋に書いてある、mix＝違う高さをまとめて高い方、def＝この部屋に書いていないので標準 */
+    const chSrc=chs.length?(mixMax&&new Set(g.map(chOf)).size>1?'mix':(chs.length===g.length?'draw':'mix')):'def';
+    current.rooms.push({name,w:0,h:0,qty:1,plan:true,faces:g,color:nextColor(),chSrc,ch:chs.length?Math.max(...chs):(KAKU_cat?KAKU_cat.defH:2.4),win:0,door:0,...KAKU_groupGeom(g)})});
   KAKU_sel.faces.clear();renderRooms();save();if(engine)refreshEngineRows();KAKU_renderEditor();
-  const est=current.rooms.slice(-groups.length).filter(r=>r.chSrc==='std'||r.chSrc==='def').length;
-  toast((groups.length===1?'「'+current.rooms[current.rooms.length-1].name+'」を作りました（'+ids.length+'区画）'+(mixMax?'。天井高は高い方で計算しています':''):groups.length+'部屋を作りました')+(est&&KAKU_planCH()?'。天井高が書いていない部屋は '+KAKU_planCH()+'m にしています':''));}
+  toast(groups.length===1?'「'+current.rooms[current.rooms.length-1].name+'」を作りました（'+ids.length+'区画）'+(mixMax?'。天井高は高い方で計算しています':''):groups.length+'部屋を作りました');}
 function KAKU_unassign(){const ids=[...KAKU_sel.faces];if(!ids.length)return;KAKU_detachFaces(ids);KAKU_sel.faces.clear();renderRooms();save();if(engine)refreshEngineRows();KAKU_renderEditor()}
 function KAKU_pickRoom(k){const r=current.rooms[k];if(!r)return;KAKU_sel.faces=new Set(r.faces||[]);KAKU_renderEditor()}
 
@@ -1653,7 +1650,7 @@ function KF_okFace(f){let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;f.po
 function KF_raw(p){if(!KAKU_plan)return[];if(p.auto==='outlet')return((KAKU_fix&&KAKU_fix.fx)||[]).map(x=>{const q=KF_outPt(x);return q?{k:x.id,p:q}:null}).filter(Boolean);
   return(p.faces||[]).flatMap(i=>{const f=KF_face(i);return f?KF_faceLights(f,KF_chPitch(i,+p.pitch||2)).map((q,k)=>({k:i+':'+k,p:KF_G(q)})):[]})}
 /* 天井が高い部屋は照明の間隔を詰める：2.4mを超えたら0.3mごとに1割（2.41〜2.7mは0.9倍、2.71〜3.0mは0.81倍…） */
-function KF_chOf(i){const rm=current&&(current.rooms||[]).find(r=>r.plan&&(r.faces||[]).indexOf(i)>=0);if(rm&&+rm.ch>0)return+rm.ch;const f=KF_face(i);if(f&&+f.ch>0)return+f.ch;return(typeof KAKU_planCH==='function'&&KAKU_planCH())||(KAKU_cat&&+KAKU_cat.defH)||2.4}
+function KF_chOf(i){const rm=current&&(current.rooms||[]).find(r=>r.plan&&(r.faces||[]).indexOf(i)>=0);if(rm&&+rm.ch>0)return+rm.ch;const f=KF_face(i);if(f&&+f.ch>0)return+f.ch;return(KAKU_cat&&+KAKU_cat.defH)||2.4}
 function KF_chPitch(i,p){const ch=KF_chOf(i),n=ch>2.4+1e-6?Math.ceil((ch-2.4)/0.3-1e-9):0;return p*Math.max(0.7,Math.pow(0.9,n))}  /* 詰めるのは元の間隔の7割まで（数が増えすぎないように） */
 function KF_items(p){const del=new Set(p.del||[]),mv=p.mv||{};return KF_raw(p).filter(o=>!del.has(o.k)).map(o=>({k:o.k,p:mv[o.k]||o.p}))}
 function KF_pts(p){return KF_items(p).map(o=>o.p)}

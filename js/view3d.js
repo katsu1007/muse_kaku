@@ -7,7 +7,6 @@ import { demoWallFin } from './calc.js';
 import { finCode } from './hinban.js';
 import { tintOfCode, normTint } from './hinbancat.js';
 import { oldType } from './legacy.js';
-import { planCH } from './drawing.js';
 import { lightWires, typeFixMap } from './project.js';
 import { pip } from './lighting.js';
 import { detectFurniture, baseFurn } from './furndetect.js';
@@ -113,7 +112,7 @@ function segsFor3D(d, plan) {
 }
 
 export function toOld(p) {
-  const d = p.drawing, plan = d.plan, ch0 = planCH(plan) || opts().ceilH;
+  const d = p.drawing, plan = d.plan, ch0 = opts().ceilH; /* 天井高の波及はしない：部屋に無ければ標準 */
   const P = { segs: segsFor3D(d, plan), dsegs: plan.dsegs || [], titles: plan.titles || [],
     /* 垂れ壁の区間（注記から読み取り済み。plan の座標のまま渡し、旧ビルダーが天井から下がった壁として描く） */
     hang: (plan.hangWalls || []).filter(w => w && w.a && w.b && w.drop > 0),

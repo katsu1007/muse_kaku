@@ -17,11 +17,11 @@ test('区画の面積：面積・周長が欠けていても 0 で返す', () =>
   assert.deepEqual(g, { floor: 0, ceil: 0, wall: 0, perim: 0, h: 2.4 });
 });
 
-test('天井高の優先順位：手入力 → 区画の注記 → 図面の代表値 → 標準', () => {
-  const plan = { faces: [{ i: 1, area: 30, ch: 3.0 }, { i: 2, area: 10, ch: 0 }] };   // 代表値は面積の大きい 3.0
+test('天井高の優先順位：手入力 → 区画の注記 → 標準（ほかの区画へ波及しない）', () => {
+  const plan = { faces: [{ i: 1, area: 30, ch: 3.0 }, { i: 2, area: 10, ch: 0 }] };
   assert.deepEqual(faceHeight(plan, { i: 2, ch: 0 }, { 2: 2.7 }, 2.4), { h: 2.7, src: 'user' });
   assert.deepEqual(faceHeight(plan, { i: 1, ch: 2.8 }, null, 2.4), { h: 2.8, src: 'face' });
-  assert.deepEqual(faceHeight(plan, { i: 2, ch: 0 }, null, 2.4), { h: 3.0, src: 'plan' });
+  assert.deepEqual(faceHeight(plan, { i: 2, ch: 0 }, null, 2.4), { h: 2.4, src: 'def' }); // ほかの区画の注記（3.0）は波及しない
   assert.deepEqual(faceHeight({ faces: [{ i: 9, area: 5, ch: 0 }] }, { i: 9, ch: 0 }, null, 2.4), { h: 2.4, src: 'def' });
 });
 

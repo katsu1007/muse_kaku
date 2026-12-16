@@ -12,7 +12,7 @@
  * CAD の読み込みは詳細と同じ readWithFixtures（器具・ドア・文字まで取る）を使う：表の検出で
  * トイレのブースなどを誤って除かないため、器具・ドアの材料が要る。PDF は今まで通り importDrawing。 */
 import { state, registerView, setTop, go, newProject, findProject, touch, opts, render, masterItems, categories } from './app.js';
-import { importDrawing, orderFaces, planCH, faceHeight, faceAreas, classifyFaces, faceBBox, normZoneWork } from './drawing.js';
+import { importDrawing, orderFaces, faceHeight, faceAreas, classifyFaces, faceBBox, normZoneWork } from './drawing.js';
 import { planView } from './planview.js';
 import { readWithFixtures } from './legacy.js';
 import { rescueFixtures, mergeFixtures } from './fixrescue.js';
@@ -23,7 +23,7 @@ import { icon, esc, fmt, toast, modal, $ } from './ui.js';
 /* iPhone では accept を付けるとファイルが選べなくなることがあるので付けない（project.js の DWG_ACCEPT と同じ扱い） */
 const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 const ACCEPT = IOS ? '' : '.jww,.jwc,.dxf,.pdf,application/pdf';
-const SRC_LABEL = { user: '手入力', face: '図面の注記', plan: '図面の代表値', def: '標準' };
+const SRC_LABEL = { user: '手入力', face: '図面の注記', def: '標準' };
 const OUT_LABEL = { frame: '図枠', title: '表題欄', table: '表', sheet: '使わない図', off: '区画ではない' };
 
 /* 区画の拾いの確かさ：詳細側と同じ材料（解析の印＋表の検出＋幾何）で分ける。
@@ -262,7 +262,7 @@ registerView('zones', async (el, route) => {
     <div class="card" style="margin-bottom:14px">
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-start">
         <div style="flex:1;min-width:220px"><h2 style="margin:0 0 4px">${icon('layers').replace('<svg', '<svg style="width:18px;height:18px;vertical-align:-3px"')} ${esc(d.fileName || p.name || '図面')}</h2>
-          <div class="sub" style="margin:0">区画 ${okRows.length} 個${chkRows.length ? `・要確認 ${chkRows.length} 件` : ''}${planCH(plan) ? `・図面の天井高 ${planCH(plan)}m` : ''}。合計は、拾いが確かな区画だけの合計です。壁の面積は「周りの長さ × 天井高」で、ドア・窓は引いていません（引くのは詳細の部屋計算です）。</div></div>
+          <div class="sub" style="margin:0">区画 ${okRows.length} 個${chkRows.length ? `・要確認 ${chkRows.length} 件` : ''}。合計は、拾いが確かな区画だけの合計です。壁の面積は「周りの長さ × 天井高」で、ドア・窓は引いていません（引くのは詳細の部屋計算です）。</div></div>
         <a class="btn primary" href="#/p/${encodeURIComponent(p.id)}/2">${icon('next')}詳細（仕上げ・見積）</a>
         <a class="btn" href="#/">別のファイルを開く</a>
       </div>

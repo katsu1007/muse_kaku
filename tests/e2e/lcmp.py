@@ -14,7 +14,7 @@ with sync_playwright() as p:
     pg.goto(f'http://localhost:8765/#/p/{pid}/2');pg.wait_for_timeout(300)
     pg.set_input_files('#dwgFile',REAL_TOILET);pg.wait_for_selector('#dwgFaces button',state='attached',timeout=60000);pg.wait_for_timeout(3000)
     r=pg.evaluate("""async()=>{const a=await import('./js/app.js');const L=await import('./js/lighting.js');const g=await import('./js/legacy.js');const dr=await import('./js/drawing.js');
-      const W=[...document.querySelectorAll('iframe')].map(f=>f.contentWindow).find(w=>{try{return typeof w.KF_faceLights==='function'}catch(e){return false}});if(!W)return 'no reader';const p=a.state.projects[0];const plan=p.drawing.plan;const ch=dr.planCH(plan)||2.4;const out=[];
+      const W=[...document.querySelectorAll('iframe')].map(f=>f.contentWindow).find(w=>{try{return typeof w.KF_faceLights==='function'}catch(e){return false}});if(!W)return 'no reader';const p=a.state.projects[0];const plan=p.drawing.plan;const ch=2.4;const out=[];
       for(const use of ['', 'toilet','office']){
       for(const f of plan.faces){const P=f.poly;const area=L.areaOf(P);
         const nw=L.autoLights(P,{ch,use,lm:800});
