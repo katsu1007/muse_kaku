@@ -283,7 +283,7 @@ test('adoptOpenType：窓の型を付けると種類も一緒に決まり、控�
   /* 控除ランが足され、winH=1.5（幅×H で引く） */
   const runs = flatRuns(d).filter(r => r.src === 'review');
   assert.equal(runs.length, 1);
-  assert.equal(runs[0].ty, 'g');
+  assert.equal(runs[0].ty, 'w'); /* 窓で採用したランは ty 'w'（2026-12-17） */
   assert.equal(runs[0].len, 1.2);
   assert.equal(runs[0].winH, 1.5);
 });
@@ -423,7 +423,7 @@ test('reAddCarriedOpen：型だけの判断はランを足さない。まとめ�
   H.reAddCarriedOpen(d, 'cand:1', { d: 'adopt', t: 'window', type: 'アルミ窓 W1200 H1500', typeCode: 'AW-3', typeSet: true, at: 1 });
   const winRuns = flatRuns(d).filter(r => r.src === 'review' && r.len === 1.2);
   assert.equal(winRuns.length, 1);
-  assert.equal(winRuns[0].ty, 'g');
+  assert.equal(winRuns[0].ty, 'w');
   assert.equal(winRuns[0].winH, 1.5);
   /* ランの判断：既存のランに winH を付ける（ランは増やさない） */
   const fp = openFingerprint(flatRuns(d)[0]);

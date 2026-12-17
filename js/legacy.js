@@ -286,7 +286,7 @@ export function roomOpenRuns(faceIds, plan, open) {
     /* 垂れ壁の区間（plan.hangWalls）に重なる扉の無い開口は hang（下がり寸法）を付けて返す。
      * 数量側（calc.js）は、その区間を全高で引かず「長さ×下がり」を壁として数える。
      * 窓の型の採用で付いた高さ（run.winH。設計3）もそのまま渡す（calc.js が幅×winH で引く） */
-    const hang = run.ty === 'd' ? 0 : hangOfRun(run, hw);
+    const hang = run.ty === 'g' ? hangOfRun(run, hw) : 0; /* ドアと窓（ty 'w'）に垂れ壁は付けない */
     out.push({ ty: run.ty, len: run.len, ...(hang > 0 ? { hang } : {}), ...(typeof run.winH === 'number' && run.winH > 0 ? { winH: run.winH } : {}) });
   }));
   return out;

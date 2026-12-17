@@ -30,6 +30,10 @@ export const MEASURES = Object.freeze({
   waste: { label: '解体の量から（廃材）', unit: 'm³' }
 });
 
+/* 窓候補を「窓」で採用した時、建具表の高さ（winH）が無い窓の既定の高さ（m）。
+ * 難しめ図面の窓高1.2m想定に合わせた値（2026-12-17。既定値は判断事項） */
+export const WIN_H_DEFAULT = 1.2;
+
 const num = (v, d = 0) => {
   const n = typeof v === 'string' ? parseFloat(v.replace(/,/g, '')) : Number(v);
   return Number.isFinite(n) ? n : d;
@@ -75,13 +79,23 @@ export function roomGeom(room, opt = DEFAULTS) {
   const dh = Math.min(2, h - 0.05);
   /* 垂れ壁のある開口（r.hang＝天井からの下がり寸法）：全高は引かず、下がりぶんを壁として残す。
    * 引くのは「高さ−下がり」だけ（垂れ壁の数量＝長さ×下がり。2026-11-28 村中さんの決定）
+   * 窓のラン（ty 'w'＝窓候補を「窓」で採用した物。2026-12-17）：幅×窓高で引く。
+   * 窓高は建具表の型で付いた winH があればそれ、無ければ既定1.2m。天井高で頭打ち。
+   * 巾木は窓の幅ぶん短くしない（腰窓の下は巾木が残る。掃き出し窓は判断事項）。
    * 窓の型の採用で付いた高さ（r.winH＝建具表の行から読んだ窓の高さ。設計3）：
    * 扉の無い開口は幅×winH で引く。winH が天井高を超える時は天井高で頭打ち。
-   * winH は人が窓の型を採用した時だけ付く（判断が無い時は今までどおり全高で引く） */
-  const runA = runs ? runs.reduce((s, r) => s + Math.max(0, num(r.len)) * (r.ty === 'd' ? dh : (typeof r.winH === 'number' && r.winH > 0 ? Math.min(r.winH, h) : Math.max(0, h - Math.min(Math.max(0, num(r.hang)), h)))), 0) : 0;
-  const runW = runs ? runs.reduce((s, r) => s + Math.max(0, num(r.len)), 0) : 0;
-  /* 窓：寸法を入れた窓がある部屋は、その面積だけ引いて「窓（か所）」の数は使わない（前のKAKUと同じ。両方引くと引きすぎる） */
-  const openings = (runs ? runA : doors * o.doorArea) + (winSized > 0 ? winSized : winCount * o.winArea);
+   * winH は人が窓の型を採用した時だけ付く（判断が無い時は今までどおり全高で引く）。
+   * winH の付いたランも窓として扱い、巾木は引かない */
+  const isWinRun = r => r.ty === 'w' || (r.ty !== 'd' && typeof r.winH === 'number' && r.winH > 0);
+  const runH = r => r.ty === 'd' ? dh
+    : isWinRun(r) ? Math.min(typeof r.winH === 'number' && r.winH > 0 ? r.winH : WIN_H_DEFAULT, h)
+    : Math.max(0, h - Math.min(Math.max(0, num(r.hang)), h));
+  const runA = runs ? runs.reduce((s, r) => s + Math.max(0, num(r.len)) * runH(r), 0) : 0;
+  const runW = runs ? runs.reduce((s, r) => s + (isWinRun(r) ? 0 : Math.max(0, num(r.len))), 0) : 0;
+  /* 窓：寸法を入れた窓がある部屋は、その面積だけ引いて「窓（か所）」の数は使わない（前のKAKUと同じ。両方引くと引きすぎる）。
+   * 図面の窓ラン（採用した窓・winH付き）がある部屋は、手で入れた窓は使わない（ドアと同じ二重防止。2026-12-17） */
+  const hasWinRun = !!(runs && runs.some(isWinRun));
+  const openings = (runs ? runA : doors * o.doorArea) + (hasWinRun ? 0 : (winSized > 0 ? winSized : winCount * o.winArea));
   const wall1 = Math.max(0, perim * h - openings);
   const base1 = Math.max(0, perim - (runs ? runW : doors * o.doorW));
   return {
@@ -93,7 +107,7 @@ export function roomGeom(room, opt = DEFAULTS) {
     base: round3(base1 * qty),
     count: qty,
     openings: round3(openings * qty),
-    openAuto: runs ? { area: round3(runA * qty), width: round3(runW * qty), doors: runs.filter(r => r.ty === 'd').length * qty, gaps: runs.filter(r => r.ty !== 'd').length * qty } : null
+    openAuto: runs ? { area: round3(runA * qty), width: round3(runW * qty), doors: runs.filter(r => r.ty === 'd').length * qty, gaps: runs.filter(r => r.ty !== 'd' && !isWinRun(r)).length * qty, windows: runs.filter(isWinRun).length * qty } : null
   };
 }
 

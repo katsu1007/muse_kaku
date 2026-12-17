@@ -47,13 +47,13 @@ const dSeg = (px, py, a, b) => {
   return Math.hypot(a[0] + dx * t - px, a[1] + dy * t - py);
 };
 
-/* 扉の無い開口ラン（open[faceIdx] の ty!=='d'）を、つながった鎖に寄せる。
+/* 扉の無い開口ラン（open[faceIdx] の ty 'g'。窓 ty 'w' は垂れ壁の対象外）を、つながった鎖に寄せる。
  * 寄せる条件：端点同士が 0.35m 以内 かつ 向きの差 12° 以内。
  * 戻り値：[{ a, b, len（区間の張り）, runs: [{fi, ri, a, b, len}] }] */
 export function hangChains(open) {
   const runs = [];
   Object.entries(open || {}).forEach(([fi, rs]) => (rs || []).forEach((x, ri) => {
-    if (x && x.ty !== 'd' && x.a && x.b) runs.push({ fi: +fi, ri, a: x.a, b: x.b, len: +x.len || dPt(x.a, x.b) });
+    if (x && x.ty === 'g' && x.a && x.b) runs.push({ fi: +fi, ri, a: x.a, b: x.b, len: +x.len || dPt(x.a, x.b) });
   }));
   const dirv = r => { const dx = r.b[0] - r.a[0], dy = r.b[1] - r.a[1], L = Math.hypot(dx, dy) || 1; return [dx / L, dy / L]; };
   const par = runs.map(() => -1);

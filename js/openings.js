@@ -12,7 +12,8 @@
  *    切れ目は控除に使わない（面の辺の切れ目は openScan の担当で、ここで新たに
  *    見つかる分は拾えなかった理由が曖昧なため）。
  *  - 候補（candidates）：窓（外壁の辺だけ）・羽根線だけのドア・面の辺の切れ目・
- *    円弧だけのドア。いずれも「面の辺に乗る物」だけに限る（面の内側の線は家具・
+ *    円弧だけのドア・引き戸の扉矩形・小口線で区切られた壁区間（自動ドア・開口）。
+ *    いずれも「面の辺に乗る物」だけに限る（面の内側の線は家具・
  *    器具・仕上げの線がいくらでも候補の形を作るため、実図面の実測で除外した）。
  *    数量には触らず、要確認リストに出すためだけに返す。
  * 誤検出がそのまま見積を壊すので、再現率より精度を優先する（迷ったら候補に落とす）。
@@ -119,8 +120,11 @@ export function detectOpenings({ segs = [], faces = [], open = {}, doors = [], p
     return spanOverlap(0, L, Math.min(pa.t, pb.t), Math.max(pa.t, pb.t)) >= L * frac;
   });
 
-  /* 区間 [a,b] が乗る面の辺を探す（辺の外向き法線つき）。openScan と同じ法線の決め方 */
-  const faceEdgesFor = (a, b) => {
+  /* 区間 [a,b] が乗る面の辺を探す（辺の外向き法線つき）。openScan と同じ法線の決め方。
+   * tol は辺からのずれの許容。候補の判定（pushCand）では壁厚ぶん見込んで 0.11m
+   * （候補の区間は壁の中心線上にあり、面の辺は壁面の外側にあるため）。
+   * 重ね開口の控除ラン判定は従来どおり 0.06m（数量が未採用で動かないように） */
+  const faceEdgesFor = (a, b, tol = 0.06) => {
     const L = dPt(a, b); if (!(L > 0)) return [];
     const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
     const out = [];
@@ -133,7 +137,7 @@ export function detectOpenings({ segs = [], faces = [], open = {}, doors = [], p
         const eu = [(B[0] - A[0]) / el, (B[1] - A[1]) / el];
         if (Math.abs(eu[0] * ux + eu[1] * uy) < 0.995) continue;
         const pa = proj({ a: A, ux: eu[0], uy: eu[1] }, a), pb = proj({ a: A, ux: eu[0], uy: eu[1] }, b);
-        if (Math.max(pa.d, pb.d) > 0.06) continue;
+        if (Math.max(pa.d, pb.d) > tol) continue;
         const ov = spanOverlap(0, el, Math.min(pa.t, pb.t), Math.max(pa.t, pb.t));
         if (ov < L * 0.8) continue;
         const n = ar > 0 ? [eu[1], -eu[0]] : [-eu[1], eu[0]];
@@ -317,7 +321,7 @@ export function detectOpenings({ segs = [], faces = [], open = {}, doors = [], p
    * 窓はさらに「面が片側にだけある辺（外壁）」に限る：両側に面がある辺の平行線対は、
    * 実図面では机やカウンターの縁の方が圧倒的に多い（実測で確認） */
   const pushCand = (kind, a, b, len, ev, why) => {
-    const nf = faceEdgesFor(a, b).length;
+    const nf = faceEdgesFor(a, b, 0.11).length;
     if (kind === 'window' ? nf !== 1 : nf < 1) return;
     candidates.push({ kind, len: q3(len), a: [q3(a[0]), q3(a[1])], b: [q3(b[0]), q3(b[1])], cx: q3((a[0] + b[0]) / 2), cy: q3((a[1] + b[1]) / 2), ev, why });
   };
@@ -418,6 +422,157 @@ export function detectOpenings({ segs = [], faces = [], open = {}, doors = [], p
     const b = (covP.inside || (covP.frac || 0) >= 0.5) ? [foot[0] + near.ux * d.r, foot[1] + near.uy * d.r] : [foot[0] - near.ux * d.r, foot[1] - near.uy * d.r];
     if (overlapsExist(foot, b)) continue;
     pushCand('door', foot, b, d.r, 'arc', 'ドアの円弧がありますが、開口として数えられていません');
+  }
+
+  /* ---------- 引き戸・自動ドア・開口：壁厚の中の薄い扉矩形と、小口線で区切られた壁区間 ----------
+   * 難しめ図面の実測（2026-12-17）：引き戸は壁の切れ目の中に 0.95×0.04m の薄い矩形
+   * （扉）で描かれ、自動ドアは小口線で区切られた壁区間 1.6m の中に扉矩形が2枚、
+   * 扉の無い開口（垂れ壁）は小口線で区切られた壁区間 1.2m だけ。どれも切れ目が
+   * 無い／扉が塞いでいるため openScan でも上の検出でも候補に出なかった。
+   * ここでは候補に出すだけ（自動控除はしない。採用は人がする） */
+  const capBetween = (p, q, ux, uy) => {
+    /* p と q を結ぶ短い直角の線（小口線）があるか */
+    const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+    return idx.near(mx - 0.1, my - 0.1, mx + 0.1, my + 0.1).some(t =>
+      Math.abs(t.ux * ux + t.uy * uy) < 0.25
+      && ((dPt(t.a, p) < 0.05 && dPt(t.b, q) < 0.05) || (dPt(t.a, q) < 0.05 && dPt(t.b, p) < 0.05)));
+  };
+  /* 平行線の対（A 基準）：B の射影区間と符号付きずれを返す。条件に合わなければ null */
+  const pairOf = (A, B, sepLo, sepHi) => {
+    if (angDiff(A, B) < 0.999) return null;
+    const bm = [(B.a[0] + B.b[0]) / 2, (B.a[1] + B.b[1]) / 2];
+    const off = (bm[0] - A.a[0]) * -A.uy + (bm[1] - A.a[1]) * A.ux;
+    const sep = Math.abs(off);
+    if (sep < sepLo || sep > sepHi) return null;
+    const pa = proj(A, B.a), pb = proj(A, B.b);
+    const lo = Math.min(pa.t, pb.t), hi = Math.max(pa.t, pb.t);
+    return { off, sep, lo, hi, span: Math.max(0, Math.min(A.len, hi) - Math.max(0, lo)) };
+  };
+  const centerSeg = (A, off, lo, hi) => {
+    const a = [A.a[0] + A.ux * lo + -A.uy * off / 2, A.a[1] + A.uy * lo + A.ux * off / 2];
+    return { a, b: [a[0] + A.ux * (hi - lo), a[1] + A.uy * (hi - lo)], len: hi - lo, ux: A.ux, uy: A.uy };
+  };
+  const nearItems = (A, pad) => {
+    const mid = [(A.a[0] + A.b[0]) / 2, (A.a[1] + A.b[1]) / 2];
+    return idx.near(mid[0] - A.len / 2 - pad, mid[1] - A.len / 2 - pad, mid[0] + A.len / 2 + pad, mid[1] + A.len / 2 + pad);
+  };
+
+  /* 薄い扉矩形：長さ 0.55〜1.8m・厚さ 0.015〜0.07m の平行線対＋両端の小口線。
+   * 壁らしい平行線が横（0.02〜0.25m）にあって区間の前後に続く物だけ */
+  const leafRects = [];
+  for (const A of idx.items) {
+    if (A.len < 0.55 || A.len > 1.8) continue;
+    for (const B of nearItems(A, 0.4)) {
+      if (B.i <= A.i || B.len < 0.55 || B.len > 1.8) continue;
+      const pr = pairOf(A, B, 0.015, 0.07);
+      if (!pr || pr.span < 0.85 * Math.min(A.len, B.len) || pr.lo < -0.1 || pr.hi > A.len + 0.1) continue;
+      const lo = Math.max(0, pr.lo), hi = Math.min(A.len, pr.hi);
+      const at = (t, off) => [A.a[0] + A.ux * t + -A.uy * off, A.a[1] + A.uy * t + A.ux * off];
+      if (!capBetween(at(lo, 0), at(lo, pr.off), A.ux, A.uy)) continue;
+      if (!capBetween(at(hi, 0), at(hi, pr.off), A.ux, A.uy)) continue;
+      /* 壁の線が横に続いているか（扉の区間の前後どちらかへ伸びる平行線） */
+      const wallNear = nearItems(A, 1.6).some(C => {
+        if (C.i === A.i || C.i === B.i || C.len < 0.5 || angDiff(A, C) < 0.999) return false;
+        const pc = pairOf(A, C, 0.02, 0.25);
+        if (!pc) return false;
+        return (pc.lo < lo + 0.15 && pc.hi > lo - 1.6 && pc.lo < lo - 0.1)
+          || (pc.hi > hi - 0.15 && pc.lo < hi + 1.6 && pc.hi > hi + 0.1)
+          || pc.span >= (hi - lo) * 0.7;
+      });
+      if (!wallNear) continue;
+      const seg = centerSeg(A, pr.off, lo, hi);
+      if (leafRects.some(l => dPt([(l.a[0] + l.b[0]) / 2, (l.a[1] + l.b[1]) / 2], [(seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2]) < 0.1)) continue;
+      leafRects.push(seg);
+    }
+  }
+
+  /* 小口線で区切られた壁区間：壁の両面の線（間隔 0.07〜0.40m）の区間がそろい、
+   * 両端に小口線があり、壁が区間の外へ続く物。柱（0.6m角）は長さで外す */
+  const capSegs = [];
+  for (const A of idx.items) {
+    if (A.len < 0.7 || A.len > 3.2) continue;
+    for (const B of nearItems(A, 0.5)) {
+      if (B.i <= A.i || B.len < 0.7 || B.len > 3.2 || Math.abs(A.len - B.len) > 0.25) continue;
+      const pr = pairOf(A, B, 0.07, 0.40);
+      if (!pr || pr.span < 0.7 || pr.span < 0.9 * Math.min(A.len, B.len) || pr.lo < -0.12 || pr.hi > A.len + 0.12) continue;
+      const lo = Math.max(0, pr.lo), hi = Math.min(A.len, pr.hi);
+      const at = (t, off) => [A.a[0] + A.ux * t + -A.uy * off, A.a[1] + A.uy * t + A.ux * off];
+      if (!capBetween(at(lo, 0), at(lo, pr.off), A.ux, A.uy)) continue;
+      if (!capBetween(at(hi, 0), at(hi, pr.off), A.ux, A.uy)) continue;
+      /* 壁が区間の外へ続くか（A の線か B の線の被覆が区間の外へ 0.25m 以上） */
+      const cont = [0, pr.off].some(off => {
+        const p = at(lo, off);
+        const ci = coverInfo(lineCoverage(idx, p, A.ux, A.uy, 0.03), 0, hi - lo);
+        return ci.inside && (ci.extL >= 0.25 || ci.extR >= 0.25);
+      });
+      if (!cont) continue;
+      const seg = centerSeg(A, pr.off, lo, hi);
+      if (capSegs.some(l => dPt([(l.a[0] + l.b[0]) / 2, (l.a[1] + l.b[1]) / 2], [(seg.a[0] + seg.b[0]) / 2, (seg.a[1] + seg.b[1]) / 2]) < 0.1)) continue;
+      capSegs.push(seg);
+    }
+  }
+
+  const overlapCand = (seg, c) => {
+    const pa = proj(seg, c.a), pb = proj(seg, c.b);
+    if (Math.max(pa.d, pb.d) > 0.11) return 0;
+    return spanOverlap(0, seg.len, Math.min(pa.t, pb.t), Math.max(pa.t, pb.t));
+  };
+  /* 既存ランとの重なり（距離の許容を広げた版）：引き戸の半分だけ引かれている
+   * ランは扉の中心線から 0.1m ほどずれるため、overlapsExist の 0.06m では届かない */
+  const overlapsExistNear = (seg, frac) => existRuns.some(r => {
+    const pa = proj(seg, r.a), pb = proj(seg, r.b);
+    if (Math.max(pa.d, pb.d) > 0.15) return false;
+    return spanOverlap(0, seg.len, Math.min(pa.t, pb.t), Math.max(pa.t, pb.t)) >= seg.len * frac;
+  });
+  const nearWarn = seg => overlapsExistNear(seg, 0.05) ? '近くに既に引かれている開口があります（二重に引かないよう注意）' : '';
+  /* 同じ壁に区間が3つ以上連なる物は連窓（引き違い窓も扉の線が2枚あるため、
+   * 扉の枚数では自動ドアと分けられない。日本モウルド外壁で実測。2026-12-17） */
+  const capChain = seg => {
+    const seen = new Set([seg]); const stack = [seg];
+    while (stack.length) {
+      const cur = stack.pop();
+      for (const o of capSegs) {
+        if (seen.has(o) || Math.abs(o.ux * cur.ux + o.uy * cur.uy) < 0.999) continue;
+        const pa = proj(cur, o.a), pb = proj(cur, o.b);
+        if (Math.max(pa.d, pb.d) > 0.11) continue;
+        const gap = Math.max(Math.min(pa.t, pb.t) - cur.len, 0 - Math.max(pa.t, pb.t));
+        if (gap < 1.1) { seen.add(o); stack.push(o); } /* 連窓のユニット間は柱ぶん空く（実測0.98m） */
+      }
+    }
+    return seen.size;
+  };
+  for (const seg of capSegs) {
+    const leafIns = leafRects.filter(l => overlapCand(seg, l) >= Math.min(l.len, seg.len) * 0.5);
+    const nf = faceEdgesFor(seg.a, seg.b, 0.11).length;
+    const inWindowRow = leafIns.length >= 1 && capChain(seg) >= 3;
+    /* 扉の線が2枚重なる区間は自動ドアの形（難しめの自動ドアは壁両面の平行線対
+     * として窓候補に化けていたので、こちらを優先して窓候補を取り下げる）。
+     * 扉の線が1枚で外壁（面が片側だけ）の区間は連窓のサッシの方が多い
+     * （日本モウルド外壁で実測。2026-12-17）ため窓候補に倒す。
+     * 内壁で扉1枚は引き戸。扉の線が無い区間は、窓の対があれば窓候補を優先する */
+    const isAuto = !inWindowRow && (leafIns.length >= 2 || (leafIns.length === 1 && nf >= 2));
+    const isCapWin = inWindowRow || (leafIns.length === 1 && nf === 1);
+    if (onWindow(seg.a, seg.b) && !isAuto) continue;
+    if (overlapsExist(seg.a, seg.b)) continue;
+    if (candidates.some(c => c.kind !== 'window' && overlapCand(seg, c) >= seg.len * 0.5)) continue;
+    if (isCapWin && candidates.some(c => c.kind === 'window' && overlapCand(seg, c) >= seg.len * 0.5)) continue;
+    pushCand(isAuto ? 'door' : isCapWin ? 'window' : 'gap', seg.a, seg.b, seg.len,
+      isAuto ? 'auto' : isCapWin ? 'capwin' : 'capgap',
+      (isAuto ? '小口線で区切られた壁区間の中に扉の線があります（自動ドア・引き戸の可能性）'
+        : isCapWin ? '小口線で区切られた壁区間の中に線があります（窓の可能性）'
+        : '小口線で区切られた壁区間があります（開口の可能性）') + nearWarn(seg));
+    if (isAuto) {
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        if (candidates[i].kind === 'window' && overlapCand(seg, candidates[i]) >= seg.len * 0.5) candidates.splice(i, 1);
+      }
+    }
+  }
+  for (const seg of leafRects) {
+    if (onWindow(seg.a, seg.b)) continue;
+    if (capSegs.some(cap => overlapCand(seg, cap) >= seg.len * 0.5)) continue; /* 上の区間候補にまとめた */
+    if (overlapsExistNear(seg, 0.3)) continue; /* 一部でも既に引かれている引き戸は二重に出さない */
+    if (candidates.some(c => overlapCand(seg, c) >= seg.len * 0.5)) continue;
+    pushCand('door', seg.a, seg.b, seg.len, 'slide', '壁の中に引き戸らしい扉の線があります（引き戸の可能性）' + nearWarn(seg));
   }
 
   /* 候補どうしの重複（同じ区間を二重に出さない）：中心が近く長さが近い物は先勝ち */

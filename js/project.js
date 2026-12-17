@@ -1098,8 +1098,11 @@ function effectiveOpen(d) {
 }
 
 /* 区間 [a,b] が乗る面の辺を探す（js/openings.js の faceEdgesFor と同じ考え方：
- * 辺と平行・辺からのずれ 0.06m 以内・辺の長さが区間の半分以上・重なりが区間の
- * 8割以上）。面の外向き法線つきで返す（控除ランには法線が要る） */
+ * 辺と平行・辺からのずれ 0.11m 以内・辺の長さが区間の半分以上・重なりが区間の
+ * 8割以上）。ずれの許容は壁厚ぶん見込む：候補の区間は壁の中心線上にあり、
+ * 面の辺は壁面の外側にあるため、0.06m では外壁の自動ドア（中心から面まで
+ * 0.10m）や内壁の両側（各0.06m）に届かなかった（2026-12-17 実測）。
+ * 面の外向き法線つきで返す（控除ランには法線が要る） */
 function openFaceEdgesFor(faces, a, b) {
   if (!a || !b || a.length < 2 || b.length < 2) return [];
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!(L > 0)) return [];
@@ -1116,7 +1119,7 @@ function openFaceEdgesFor(faces, a, b) {
       const eu = [(B[0] - A[0]) / el, (B[1] - A[1]) / el];
       if (Math.abs(eu[0] * ux + eu[1] * uy) < 0.995) continue;
       const pa = proj({ a: A, ux: eu[0], uy: eu[1] }, a), pb = proj({ a: A, ux: eu[0], uy: eu[1] }, b);
-      if (Math.max(pa.d, pb.d) > 0.06) continue;
+      if (Math.max(pa.d, pb.d) > 0.11) continue;
       const ov = Math.max(0, Math.min(el, Math.max(pa.t, pb.t)) - Math.max(0, Math.min(pa.t, pb.t)));
       if (ov < L * 0.8) continue;
       const n = ar > 0 ? [eu[1], -eu[0]] : [-eu[1], eu[0]];
@@ -1145,7 +1148,9 @@ function addAdoptedOpenRun(d, c, typeT) {
   if (!d || !c || !c.a || !c.b || !(c.len > 0)) return [];
   const edges = openFaceEdgesFor((d.plan && d.plan.faces) || [], c.a, c.b);
   if (!edges.length) return [];
-  const ty = typeT === 'door' ? 'd' : 'g';
+  /* 窓で採用した候補は窓のラン（ty 'w'）にする：calc.js が幅×窓高で引き、
+   * 巾木は引かない（2026-12-17。それ以前は切れ目 'g' として全高で引いていた） */
+  const ty = typeT === 'door' ? 'd' : typeT === 'window' ? 'w' : 'g';
   const fis = [];
   d.open = d.open || {};
   edges.forEach(({ fi, n }) => { (d.open[fi] = d.open[fi] || []).push({ ty, len: c.len, a: c.a, b: c.b, n, src: 'review', ev: 'adopted' }); fis.push(fi); });

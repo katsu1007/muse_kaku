@@ -114,8 +114,9 @@ test('openFaceEdgesFor は外壁の区間で片側の面だけを返す', () => 
   assert.deepEqual(norm0(edges[0].n), [0, -1]);
 });
 
-test('openFaceEdgesFor は辺から 0.07m ずれた区間・重なり8割未満の区間は拾わない', () => {
-  assert.deepEqual(openFaceEdgesFor(plan.faces, [3.07, 2.5], [3.07, 3.4]), []);
+test('openFaceEdgesFor は辺から 0.12m ずれた区間・重なり8割未満の区間は拾わない（壁厚ぶん 0.11m までは拾う）', () => {
+  assert.equal(openFaceEdgesFor(plan.faces, [3.07, 2.5], [3.07, 3.4]).length, 2);
+  assert.deepEqual(openFaceEdgesFor(plan.faces, [3.12, 2.5], [3.12, 3.4]), []);
   assert.deepEqual(openFaceEdgesFor(plan.faces, [3, 5.5], [3, 6.4]), []);
 });
 
@@ -134,10 +135,13 @@ test('採用でランが両側の面に足され、控除が増える。undo（�
   assert.equal(wallOf(roomOpenRuns([0], plan, d.open)), 43.2);
 });
 
-test('採用で窓・切れ目は ty g になる。面が見つからなければランは足さない', () => {
+test('採用で窓は ty w・切れ目は ty g になる。面が見つからなければランは足さない', () => {
   const d = { open: {}, plan };
   addAdoptedOpenRun(d, candDoor, 'window');
-  assert.equal(d.open[0][0].ty, 'g');
+  assert.equal(d.open[0][0].ty, 'w');
+  const d3 = { open: {}, plan };
+  addAdoptedOpenRun(d3, candDoor, 'gap');
+  assert.equal(d3.open[0][0].ty, 'g');
   const d2 = { plan };
   assert.deepEqual(addAdoptedOpenRun(d2, { kind: 'door', len: 0.9, a: [1, 1], b: [1, 1.9] }, 'door'), []);
   assert.equal(d2.open, undefined);
@@ -201,7 +205,7 @@ test('候補の採用前は控除が増えず、採用で増え、ランの却�
   const cand2 = { kind: 'window', cx: 1.5, cy: 0, len: 1.2, a: [0.9, 0], b: [2.1, 0], ev: 'pair', why: '' };
   addAdoptedOpenRun(d, cand2, 'window');
   const adopted = wallOf(roomOpenRuns([0], plan, effectiveOpen(d)));
-  assert.equal(adopted, 38.52);   // 扉の無い開口は幅×天井高（1.2m×2.4m）
+  assert.equal(adopted, 39.96);   // 窓は幅×既定の窓高（1.2m×1.2m。2026-12-17）
   /* 採用したランを undo（消す）→ 元に戻る */
   removeAdoptedOpenRun(d, cand2);
   assert.equal(wallOf(roomOpenRuns([0], plan, effectiveOpen(d))), 41.4);
@@ -487,6 +491,6 @@ test('種類を指定した採用（ask ボタン）は指定が勝つ（候補�
   const d = { open: {}, plan, openCand: [{ ...candDoor }], review: {} };
   buildRvDecide({ drawing: d, rooms: [] }, () => {})('open', [0], 'adopt', 'window');
   assert.equal(openDecision(d.review, 'cand:0').t, 'window');
-  assert.equal(d.open[0][0].ty, 'g');
-  assert.equal(wallOf(roomOpenRuns([0], plan, effectiveOpen(d))), 41.04);   // 0.9m×2.4m（窓・全高）
+  assert.equal(d.open[0][0].ty, 'w');
+  assert.equal(wallOf(roomOpenRuns([0], plan, effectiveOpen(d))), 42.12);   // 0.9m×1.2m（窓・既定の窓高）
 });
